@@ -8,13 +8,14 @@ import { del } from '@vercel/blob';
 import { GgbTools, DEFAULT_TOOLS_CONFIG, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
 import { listenTools } from './tool-http';
 import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, openCodePaths,
-  runAgent, opencode, opencodeModelId, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
+  runAgent, opencode, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
   type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
 import { buildSystemBrief } from '@/lib/server/system-brief';
 import { resolveRunConfig } from './config';
 import { normalizeOnlineReasoningEffort, ONLINE_REASONING_EFFORTS } from '../model-config';
 import { CanvasChannel } from './channel';
 import { listenProviderProxy } from './provider-proxy';
+import { MAX_HISTORY_CHARS, MAX_HISTORY_TURNS } from '../history';
 
 export interface RunInput {
   text?: string;
@@ -68,7 +69,9 @@ export function validateRun(input: RunInput) {
   if (images.error) throw new Error(images.error);
   if (!text && !images.images.length) throw new Error('请输入问题或添加题图。');
   if (input.commands !== undefined && (!Array.isArray(input.commands) || input.commands.length > 5000 || input.commands.some(c => typeof c !== 'string' || c.length > 16000))) throw new Error('构造清单无效。');
-  if (input.history !== undefined && (!Array.isArray(input.history) || input.history.length > 100 || input.history.some(t => !t || !['user', 'assistant'].includes(t.role) || typeof t.content !== 'string') || JSON.stringify(input.history).length > 240000)) throw new Error('对话历史过长或格式无效。');
+  if (input.history !== undefined && (!Array.isArray(input.history) || input.history.length > MAX_HISTORY_TURNS
+    || input.history.some(t => !t || !['user', 'assistant'].includes(t.role) || typeof t.content !== 'string')
+    || JSON.stringify(input.history).length > MAX_HISTORY_CHARS)) throw new Error('对话历史过长或格式无效。');
   return { text, images: images.images, commands: input.commands ?? [], history: input.history ?? [] };
 }
 
@@ -165,8 +168,7 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     clearTimeout(deadline); signal.removeEventListener('abort', cancel);
     if (signal.aborted) handle?.cancel();
     statusPlugin?.cleanup();
-    providerProxy?.server.closeAllConnections();
-    if (providerProxy) await new Promise<void>(resolve => providerProxy!.server.close(() => resolve()));
+    await providerProxy?.close();
     http?.server.closeAllConnections();
     if (http) await new Promise<void>(resolve => http!.server.close(() => resolve()));
     if (uploadedImageUrls.length) {

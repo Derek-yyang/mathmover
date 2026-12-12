@@ -21,7 +21,9 @@ import {
   assembleSkill,
   buildCatalog,
   buildAllowedCommandsSuffix,
+  CONSTRUCTION_APPLY_GUIDANCE,
   inspectLedger,
+  loadCatalog,
   loadSopCards,
   loadWhitelist,
   semanticCheck,
@@ -157,10 +159,7 @@ export function createMcpServer(
       '编辑该文件（用你的原生编辑能力），改完调本工具生效。' +
       '返回新状态、体检结果、相对上一版的改动说明，以及**行级与语义自查**：' +
       '不可解析/未知命令的行、动点自洽（引用了未定义的名字、或滑块没驱动任何对象）。' +
-      '**按完整阶段应用**：创建对象时一并写好必要样式，沿用默认值时不补写样式命令。' +
-      '简单图形可一次提交完整构造；复杂图形按基础图形、动点与关联对象等完整阶段更新，让用户看见进展，不按单个对象或样式属性拆批。' +
-      '检查回执后，将已发现的问题集中修改再 apply；无效行、对象缺失、依赖、点名对应或运动边界错误必须修复，不硬性限制修正次数。' +
-      '构造完整、依赖正确、运动符合题意、画面可读且自检通过后，直接输出结果，不为轻微外观差异再开一轮美化；用户明确要求的外观修改或影响可读性的视图问题仍应处理。',
+      CONSTRUCTION_APPLY_GUIDANCE,
     inputSchema: {
       png: z.boolean().optional().describe('返回结果是否附带画布截图，默认 true。'),
     },
@@ -177,7 +176,7 @@ export function createMcpServer(
       const source = await tools.readConstruction();
       const draftLines = source.flatMap((c) => String(c).split('\n'));
       const { knownLower } = loadWhitelist(rootDir);
-      const ledgerCheck = inspectLedger(draftLines, undefined, rootDir);
+      const ledgerCheck = inspectLedger(draftLines, loadCatalog(rootDir));
       const semantic = semanticCheck(draftLines.join('\n'), { knownCommandLower: knownLower });
 
       // **不剔除**：剔了 daemon 会把净化后的账本回写工作稿，agent 刚写的那行就从它自己的
@@ -231,7 +230,7 @@ export function createMcpServer(
       if (r.failedFirstPass.length > 0) {
         content.push({
           type: 'text',
-          text: `注意：以下 ${r.failedFirstPass.length} 行两遍执行都未成功，可能无效：\n` +
+          text: `注意：以下 ${r.failedFirstPass.length} 行补漏后仍未成功，或执行后没有建立对应对象：\n` +
             r.failedFirstPass.map((x) => `  ${x}`).join('\n'),
         });
       }

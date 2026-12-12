@@ -7,8 +7,8 @@ import { Input } from './ui/input';
 interface ManageWorkSheetProps {
   work: WorkItem | null;
   onClose: () => void;
-  onRename: (work: WorkItem, title: string) => void;
-  onDelete: (work: WorkItem) => void;
+  onRename: (work: WorkItem, title: string) => void | Promise<void>;
+  onDelete: (work: WorkItem) => void | Promise<void>;
 }
 
 export function ManageWorkSheet({
@@ -19,19 +19,36 @@ export function ManageWorkSheet({
 }: ManageWorkSheetProps) {
   const [title, setTitle] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!work) return;
     setTitle(work.title);
     setConfirming(false);
+    setBusy(false);
   }, [work]);
 
   const nextTitle = title.trim();
   const canSave = Boolean(work) && Boolean(nextTitle) && nextTitle !== work?.title;
 
-  function save() {
-    if (!work || !canSave) return;
-    onRename(work, nextTitle.slice(0, 40));
+  async function save() {
+    if (!work || !canSave || busy) return;
+    setBusy(true);
+    try {
+      await onRename(work, nextTitle.slice(0, 40));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!work || busy) return;
+    setBusy(true);
+    try {
+      await onDelete(work);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -53,7 +70,7 @@ export function ManageWorkSheet({
               maxLength={40}
             />
           </label>
-          <Button className="h-12 w-full" onClick={save} disabled={!canSave}>
+          <Button className="h-12 w-full" onClick={() => void save()} disabled={!canSave || busy}>
             保存名称
           </Button>
 
@@ -63,6 +80,7 @@ export function ManageWorkSheet({
                 variant="ghost"
                 className="h-11 w-full text-destructive"
                 onClick={() => setConfirming(true)}
+                disabled={busy}
               >
                 删除课件
               </Button>
@@ -74,13 +92,15 @@ export function ManageWorkSheet({
                     variant="ghost"
                     className="h-10 flex-1"
                     onClick={() => setConfirming(false)}
+                    disabled={busy}
                   >
                     取消
                   </Button>
                   <Button
                     variant="destructive"
                     className="h-10 flex-1"
-                    onClick={() => onDelete(work)}
+                    onClick={() => void remove()}
+                    disabled={busy}
                   >
                     确认删除
                   </Button>

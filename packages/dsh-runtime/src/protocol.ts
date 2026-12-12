@@ -89,6 +89,7 @@ export function parseHostCommand(value: unknown): HostCommand {
   if (input.reasoning_effort !== undefined && !nonEmpty(input.reasoning_effort)) {
     throw new Error('invalid reasoning effort');
   }
+  const images = parseImages(input.images);
   return {
     v: 1,
     type: 'execute',
@@ -99,7 +100,7 @@ export function parseHostCommand(value: unknown): HostCommand {
     ...(input.resume_session_id === undefined ? {} : { resume_session_id: input.resume_session_id }),
     ...(model === null ? {} : { model: { provider: model.provider as string, id: model.id as string } }),
     ...(input.reasoning_effort === undefined ? {} : { reasoning_effort: input.reasoning_effort as string }),
-    ...(parseImages(input.images) ? { images: parseImages(input.images) } : {}),
+    ...(images ? { images } : {}),
   };
 }
 

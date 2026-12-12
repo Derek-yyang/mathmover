@@ -18,11 +18,18 @@ import { appendActivityText, classifyActivityText, recordActivityTool, settleAct
 import type { OnlineModelConfig } from '../model-config';
 import type { PickableModel } from '@/components/dashboard/ComposerModelPicker';
 import OnlineModelSettings from './OnlineModelSettings';
+import { recentHistory } from '../history';
+import type { OnlineCoursewarePage } from '../storage';
+import { useCoursewarePool } from '../useCoursewarePool';
 
 function connect() {
   const url = new URL('/api/run', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   return new WebSocket(url);
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export default function OnlineWorkbench() {
@@ -33,13 +40,22 @@ function Workbench() {
   const { runtimes } = useAgentRuntimeState();
   const runtime = runtimes.find(value => value.id === 'opencode');
   const defaultModelLabel = runtime?.models?.list.find(model => model.id === 'default')?.label ?? '默认模型';
-  const [pages, setPages] = useState([{ id: 'initial', title: '未命名课件' }]);
-  const [active, setActive] = useState('initial');
+  const {
+    pages, active, mounted, storageState, storageError,
+    activate, addPage, rename, updateMessages, updateCommands,
+    setPageBusy, hibernate, snapshotFor, consumeSnapshot,
+  } = useCoursewarePool();
   const [sidebar, setSidebar] = useState(true);
   const [customModel, setCustomModel] = useState<OnlineModelConfig | null>(null);
   const [modelMode, setModelMode] = useState<'default' | 'custom'>('default');
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
-  const rename = useCallback((id: string, title: string) => setPages(previous => previous.map(page => page.id === id ? { ...page, title } : page)), []);
+
+  if (storageState === 'loading') {
+    return <main className="grid h-dvh w-full place-items-center bg-[var(--mm-canvas-shell)] text-sm text-[var(--mm-text-stone-600)]">
+      <p role="status">正在读取本地课件…</p>
+    </main>;
+  }
+
   return <>
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--mm-canvas-shell)] text-[var(--mm-text-stone-800)]">
       <aside aria-label="课件栏" className={`shrink-0 overflow-hidden border-r border-[var(--mm-border-stone-200)] transition-[width] duration-300 ${sidebar ? 'w-56' : 'w-12'}`}>
@@ -48,15 +64,21 @@ function Workbench() {
           <button aria-label={sidebar ? '收起课件栏' : '展开课件栏'} onClick={() => setSidebar(value => !value)}>{sidebar ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}</button>
         </div>
         {sidebar && <div className="w-56 p-3">
-          <button className="mb-7 flex w-full items-center gap-2 rounded-lg p-2 text-sm text-emerald-700 hover:bg-emerald-50" onClick={() => { const id = crypto.randomUUID(); setPages(previous => [...previous, { id, title: '未命名课件' }]); setActive(id); }}><Plus size={16} />新建课件</button>
-          <p className="mb-2 px-2 text-xs text-[var(--mm-text-stone-500)]">本次体验</p>
-          {pages.map(page => <button key={page.id} onClick={() => setActive(page.id)} className={`mb-1 block w-full truncate rounded-lg px-2 py-2 text-left text-sm ${active === page.id ? 'bg-[var(--mm-bg-emerald-50)] text-[var(--mm-text-emerald-700)]' : 'hover:bg-[var(--mm-bg-stone-100)]'}`}>{page.title}</button>)}
-          <p className="mt-6 px-2 text-xs leading-5 text-[var(--mm-text-stone-500)]">在线体验的记录仅保留在当前页面，刷新后清空。</p>
+          <button className="mb-7 flex w-full items-center gap-2 rounded-lg p-2 text-sm text-emerald-700 hover:bg-emerald-50" onClick={addPage}><Plus size={16} />新建课件</button>
+          <p className="mb-2 px-2 text-xs text-[var(--mm-text-stone-500)]">本地课件</p>
+          {pages.map(page => <button key={page.id} onClick={() => activate(page.id)} className={`mb-1 block w-full truncate rounded-lg px-2 py-2 text-left text-sm ${active === page.id ? 'bg-[var(--mm-bg-emerald-50)] text-[var(--mm-text-emerald-700)]' : 'hover:bg-[var(--mm-bg-stone-100)]'}`}>{page.title}</button>)}
+          <p className="mt-6 px-2 text-xs leading-5 text-[var(--mm-text-stone-500)]">课件与对话保存在此浏览器；清除站点数据会一并删除。</p>
+          {storageError && <p role="alert" className="mt-3 px-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">
+            {storageState === 'error' ? '本地记录读取失败，当前内容不会覆盖原记录。' : storageError}
+          </p>}
         </div>}
       </aside>
       <main className="relative min-w-0 flex-1">
-        {pages.map(page => <div key={page.id} aria-hidden={active !== page.id} inert={active !== page.id} className={`absolute inset-0 ${active === page.id ? '' : 'invisible pointer-events-none'}`}>
-          <Workspace id={page.id} title={page.title} active={active === page.id} onTitle={rename}
+        {pages.filter(page => active === page.id || mounted.has(page.id)).map(page => <div key={page.id} aria-hidden={active !== page.id} inert={active !== page.id} className={`absolute inset-0 ${active === page.id ? '' : 'invisible pointer-events-none'}`}>
+          <Workspace key={page.id} page={page} active={active === page.id} onTitle={rename}
+            onMessagesChange={updateMessages} onCommandsChange={updateCommands}
+            onBusyChange={setPageBusy} onHibernate={hibernate} initialSnapshot={snapshotFor(page.id)}
+            onSnapshotConsumed={consumeSnapshot}
             customModel={customModel} modelMode={modelMode} onModelMode={setModelMode}
             onOpenModelSettings={() => setModelSettingsOpen(true)} defaultModelLabel={defaultModelLabel} />
         </div>)}
@@ -70,18 +92,28 @@ function Workbench() {
   </>;
 }
 
-function Workspace({ id, title, active, onTitle, customModel, modelMode, onModelMode, onOpenModelSettings, defaultModelLabel }: {
-  id: string; title: string; active: boolean; onTitle: (id: string, title: string) => void;
+function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, onBusyChange, onHibernate, onSnapshotConsumed, initialSnapshot, customModel, modelMode, onModelMode, onOpenModelSettings, defaultModelLabel }: {
+  page: OnlineCoursewarePage; active: boolean; onTitle: (id: string, title: string) => void;
+  onMessagesChange: (id: string, update: (messages: AgentChatMessage[]) => AgentChatMessage[]) => void;
+  onCommandsChange: (id: string, commands: string[]) => void;
+  onBusyChange: (id: string, busy: boolean) => void;
+  onHibernate: (id: string, snapshot: string | null) => void;
+  onSnapshotConsumed: (id: string) => void;
+  initialSnapshot: string | null;
   customModel: OnlineModelConfig | null; modelMode: 'default' | 'custom';
   onModelMode: (mode: 'default' | 'custom') => void; onOpenModelSettings: () => void;
   defaultModelLabel: string;
 }) {
-  const [messages, setMessages] = useState<AgentChatMessage[]>([]);
+  const { id, title, messages, commands } = page;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
+  const [bridgeReady, setBridgeReady] = useState(false);
+  const [boardReady, setBoardReady] = useState(false);
+  const [restoreSettled, setRestoreSettled] = useState(false);
   const canvasRef = useRef<HTMLDivElement>(null);
-  const ledger = useRef<string[]>([]);
+  const ledger = useRef<string[]>(commands);
+  const restored = useRef(false);
   const transport = useRef<((op: string, args?: unknown) => Promise<unknown>) | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -107,27 +139,120 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
   };
   const session = useGgbSession({ containerRef: canvasRef });
   const graphics = useGgbGraphics(session.ggbApplet);
-  ledger.current = session.lastExecutedCommands;
+  const { ggbApplet, restoreCommandLedger } = session;
+  const execute = useRef(session.executeCommands);
+  execute.current = session.executeCommands;
+  const setMessages = useCallback((update: (previous: AgentChatMessage[]) => AgentChatMessage[]) =>
+    onMessagesChange(id, update), [id, onMessagesChange]);
+  const persistCommands = useCallback((next: string[]) => onCommandsChange(id, next), [id, onCommandsChange]);
+  const setRunBusy = useCallback((value: boolean) => {
+    setBusy(value);
+    onBusyChange(id, value);
+  }, [id, onBusyChange]);
+  const captureSnapshot = useCallback(() => new Promise<string | null>((resolve) => {
+    if (!ggbApplet?.getBase64) { resolve(null); return; }
+    const timeout = setTimeout(() => resolve(null), 10000);
+    try {
+      ggbApplet.getBase64(value => {
+        clearTimeout(timeout);
+        resolve(value || null);
+      });
+    } catch {
+      clearTimeout(timeout);
+      resolve(null);
+    }
+  }), [ggbApplet]);
+
+  useEffect(() => { ledger.current = commands; }, [commands]);
   useEffect(() => {
-    if (!session.ggbApplet) return;
-    return attachGgbBridge(session.ggbApplet, {
+    if (!ggbApplet) return;
+    const cleanup = attachGgbBridge(ggbApplet, {
       getLedger: () => ledger.current,
-      onLedgerChange: commands => { ledger.current = commands; session.restoreCommandLedger(commands); },
+      onLedgerChange: next => { ledger.current = next; restoreCommandLedger(next); persistCommands(next); },
       applyCommands: async ({ commands, incremental }) => {
-        await session.executeCommands(commands, { incremental: incremental === true });
-        return { applied: commands, failedFirstPass: [] };
+        const result = await execute.current(commands, { incremental: incremental === true });
+        if (!result) throw new Error('画板执行被中断，请读取状态后重试');
+        return result;
       },
       canvasRoot: canvasRef.current ?? undefined,
       transport: request => { transport.current = request; return { close: () => { transport.current = null; }, reconnect: () => {} }; },
     });
-  }, [session.ggbApplet, session.executeCommands, session.restoreCommandLedger]);
-  useEffect(() => () => { abortRef.current?.abort(); socketRef.current?.close(); }, []);
+    setBridgeReady(true);
+    return () => {
+      cleanup();
+      restored.current = false;
+      setBoardReady(false);
+      setRestoreSettled(false);
+      setBridgeReady(false);
+    };
+  }, [ggbApplet, restoreCommandLedger, persistCommands]);
+
+  useEffect(() => {
+    if (!ggbApplet || !bridgeReady || restored.current) return;
+    restored.current = true;
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        let restoredFromSnapshot = false;
+        if (initialSnapshot && ggbApplet.setBase64) {
+          try {
+            await new Promise<void>((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('画板快照恢复超时。')), 20000);
+              try {
+                ggbApplet.setBase64!(initialSnapshot, () => { clearTimeout(timeout); resolve(); });
+              } catch (error) {
+                clearTimeout(timeout);
+                reject(error);
+              }
+            });
+            restoredFromSnapshot = true;
+            onSnapshotConsumed(id);
+          } catch {
+            onSnapshotConsumed(id);
+            setError('完整快照恢复失败，已改用指令账本恢复。');
+          }
+        }
+        if (!restoredFromSnapshot && commands.length) {
+          const result = await execute.current(commands);
+          if (!result) throw new Error('画板恢复被中断，请刷新后重试。');
+          if (result.failedFirstPass.length) {
+            setError(`有 ${result.failedFirstPass.length} 行已保存指令未能恢复，请检查画板。`);
+          }
+        }
+        if (cancelled) return;
+        ledger.current = commands;
+        restoreCommandLedger(commands);
+        setBoardReady(true);
+      } catch (restoreError) {
+        if (!cancelled) setError(errorMessage(restoreError));
+      } finally {
+        if (!cancelled) setRestoreSettled(true);
+      }
+    };
+    void restore();
+    return () => { cancelled = true; };
+  }, [ggbApplet, bridgeReady, commands, initialSnapshot, restoreCommandLedger, id, onSnapshotConsumed]);
+
+  useEffect(() => {
+    if (active || busy || !ggbApplet || !restoreSettled) return;
+    let cancelled = false;
+    void captureSnapshot().then(snapshot => {
+      if (!cancelled) onHibernate(id, snapshot);
+    });
+    return () => { cancelled = true; };
+  }, [active, busy, ggbApplet, restoreSettled, id, captureSnapshot, onHibernate]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    socketRef.current?.close();
+    onBusyChange(id, false);
+  }, [id, onBusyChange]);
 
   const send = async (text: string, attachments: ChatAttachment[]) => {
-    if (sending.current || !transport.current) return;
+    if (sending.current || !transport.current || !boardReady) return;
     sending.current = true;
     const controller = new AbortController(); abortRef.current = controller;
-    setBusy(true); setError('');
+    setRunBusy(true); setError('');
     const assistantId = crypto.randomUUID();
     const startedAt = Date.now();
     const patch = (update: (message: AgentChatMessage) => AgentChatMessage) => setMessages(previous => previous.map(message => message.id === assistantId ? update(message) : message));
@@ -155,6 +280,7 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
     try {
       // Prepare all images before accepting the question; failed image reads never produce an incomplete send.
       const images = await prepareAgentImages(attachments, controller.signal);
+      controller.signal.throwIfAborted();
       if (JSON.stringify(images).length > 28 * 1024 * 1024) throw new Error('题图总大小过大，请减少图片后重试。');
       setMessages(previous => [...previous,
         { id: crypto.randomUUID(), role: 'user', content: text, attachments, createdAt: startedAt },
@@ -169,9 +295,13 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
         controller.signal.addEventListener('abort', abort, { once: true });
         socket.onopen = () => { clearTimeout(handshake); socket.send(JSON.stringify({ type: 'start', text, images,
           provider: selectedModel === 'custom' ? customModel : undefined,
-          commands: ledger.current, history: messages.filter(value => ['user', 'assistant'].includes(value.role) && value.content).map(value => ({ role: value.role, content: value.content })) })); };
+          commands: ledger.current, history: recentHistory(messages) })); };
         socket.onmessage = async message => {
-          const data = JSON.parse(message.data);
+          if (controller.signal.aborted || finished) return;
+          let data;
+          try { data = JSON.parse(message.data); }
+          catch { reject(new Error('云端返回了无效消息。')); return; }
+          if (!data || typeof data.type !== 'string') { reject(new Error('云端消息格式无效。')); return; }
           if (data.type === 'event') consume(data.event);
           else if (data.type === 'finished') { finished = true; resolve(); }
           else if (data.type === 'canvas') {
@@ -193,12 +323,17 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
       if (!controller.signal.aborted) { report(message); setError(message); }
     } finally {
       const status = controller.signal.aborted ? 'stopped' : sawError || !sawDone ? 'error' : 'completed';
-      patch(value => ({ ...settleActivity(value), meta: { ...settleActivity(value).meta, status,
-        execution: value.meta?.execution ? finishExecution(value.meta.execution, status, Date.now()) : undefined } }));
-      socketRef.current?.close(); socketRef.current = null; abortRef.current = null; sending.current = false; setBusy(false);
+      patch(value => {
+        const settled = settleActivity(value);
+        return { ...settled, meta: { ...settled.meta, status,
+          execution: value.meta?.execution ? finishExecution(value.meta.execution, status, Date.now()) : undefined } };
+      });
+      socketRef.current?.close(); socketRef.current = null; abortRef.current = null; sending.current = false;
+      setRunBusy(false);
     }
   };
   const exportFile = async (format: CoursewareExportFormat) => {
+    if (!boardReady) return;
     const safeTitle = title.replace(/[\\/:*?"<>|]/g, '_');
     try {
       if (format === 'html') await session.exportHTML(`${safeTitle}.html`, title);
@@ -209,7 +344,7 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
   return <div className={`flex h-full w-full min-w-0 ${fullscreen ? 'fixed inset-0 z-50' : ''}`}>
     <div ref={canvasRef} className="flex min-w-0 flex-1 flex-col bg-[var(--mm-canvas-shell)]">
       <ControlDeck title={title} onRename={async value => onTitle(id, value)} renameDisabled={busy}
-        boardDisabled={!session.isReady} showAxes={graphics.axes === 'all'} axesMixed={graphics.axes === 'mixed'} showGrid={graphics.showGrid}
+        boardDisabled={!session.isReady || !boardReady} showAxes={graphics.axes === 'all'} axesMixed={graphics.axes === 'mixed'} showGrid={graphics.showGrid}
         settingsOpen={graphics.settingsOpen} onToggleSettings={graphics.toggleSettings} isFullscreen={fullscreen}
         onToggleAxes={graphics.toggleAxes} onToggleGrid={graphics.toggleGrid} onResetView={session.resetView}
         onToggleFullscreen={() => setFullscreen(value => !value)} onExport={format => void exportFile(format)} />
@@ -220,7 +355,7 @@ function Workspace({ id, title, active, onTitle, customModel, modelMode, onModel
       </div>
     </div>
     <ResizableChatRegion disabled={fullscreen}>
-      <AgentChatPanel editorId={id} messages={messages} isLoading={busy} sendDisabled={!session.isReady || !selectedModelReady}
+      <AgentChatPanel editorId={id} messages={messages} isLoading={busy} sendDisabled={!session.isReady || !boardReady || !selectedModelReady}
         onSendMessage={send} onStopRun={() => abortRef.current?.abort()} runtimes={displayRuntimes} activeRuntimeId="opencode"
         selectedModel={selectedModel} onSelectModel={selectModel} onConfigureModel={onOpenModelSettings}
         />

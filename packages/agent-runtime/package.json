@@ -5,6 +5,9 @@
   "license": "MIT",
   "type": "module",
   "description": "Agent 运行时适配层：探测本机 agent CLI、启动子进程、把各家输出归一成 AgentEvent 流",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./api-format": "./src/api-format.ts"
+  },
   "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit" }
 }

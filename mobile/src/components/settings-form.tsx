@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchModels, type ModelOption } from '../lib/models';
+import { resolveByokKey, sameByokKeyOrigin } from '@/lib/byok-key-scope';
 import type { ModelProtocol, SettingsValue } from '../lib/store';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
@@ -53,7 +54,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 interface SettingsFormProps {
   initial: SettingsValue;
-  onSave: (next: SettingsValue) => void;
+  onSave: (next: SettingsValue) => Promise<void>;
   onTest: (next: SettingsValue) => Promise<void>;
   /** 保存成功后的回调：抽屉用来关闭，页面不需要。 */
   onSaved?: () => void;
@@ -71,6 +72,7 @@ export function SettingsForm({ initial, onSave, onTest, onSaved }: SettingsFormP
   const [modelsOpen, setModelsOpen] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const protocolRef = useRef<HTMLDivElement>(null);
   const presetRef = useRef<HTMLDivElement>(null);
@@ -122,40 +124,37 @@ export function SettingsForm({ initial, onSave, onTest, onSaved }: SettingsFormP
     setModelOptions([]);
   }, [protocol, baseURL]);
 
+  const trimmedBase = baseURL.trim().replace(/\/+$/, '');
+  const nextBase = !trimmedBase || /^https?:\/\//i.test(trimmedBase) ? trimmedBase : `https://${trimmedBase}`;
+  const canReuseKey = initial.apiKey && sameByokKeyOrigin(initial.baseURL, nextBase);
+
   function normalizedValue(): SettingsValue {
-    let nextBase = baseURL.trim().replace(/\/+$/, '');
-    if (nextBase && !/^https?:\/\//.test(nextBase)) nextBase = `https://${nextBase}`;
-    return {
-      protocol,
-      baseURL: nextBase,
-      model: model.trim(),
-      apiKey: apiKey.trim() || initial.apiKey,
-    };
+    if (!nextBase) throw new Error('请填写 Base URL');
+    let url: URL;
+    try { url = new URL(nextBase); } catch { throw new Error('请检查 Base URL 格式'); }
+    if (url.username || url.password || (url.protocol !== 'https:' && url.hostname !== '127.0.0.1')) {
+      throw new Error('请使用有效的 HTTPS 接口地址');
+    }
+    const key = resolveByokKey(nextBase, apiKey, { baseUrl: initial.baseURL, apiKey: initial.apiKey });
+    if (!key) throw new Error('请填写 API Key');
+    return { protocol, baseURL: nextBase, model: model.trim(), apiKey: key };
   }
 
-  function submit() {
-    const next = normalizedValue();
-    if (!next.baseURL) {
-      toast.error('请填写 Base URL');
-      return;
+  async function submit() {
+    if (saving) return;
+    try {
+      const next = normalizedValue();
+      if (!next.model) throw new Error('请填写模型 ID');
+      setSaving(true);
+      await onSave(next);
+      setApiKey('');
+      onSaved?.();
+      toast.success('设置已保存');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '设置保存失败');
+    } finally {
+      setSaving(false);
     }
-    if (next.baseURL.startsWith('http://') && !next.baseURL.includes('127.0.0.1')) {
-      toast.error('远程 provider 请使用 https:// 地址');
-      return;
-    }
-    if (!next.model) {
-      toast.error('请填写模型 ID');
-      return;
-    }
-    if (!next.apiKey && !next.baseURL.includes('127.0.0.1')) {
-      toast.error('请填写 API Key');
-      return;
-    }
-
-    onSave(next);
-    setApiKey('');
-    onSaved?.();
-    toast.success('设置已保存');
   }
 
   async function test() {
@@ -177,21 +176,10 @@ export function SettingsForm({ initial, onSave, onTest, onSaved }: SettingsFormP
 
   async function loadModels() {
     if (loadingModels) return;
-    let nextBase = baseURL.trim().replace(/\/+$/, '');
-    if (nextBase && !/^https?:\/\//.test(nextBase)) nextBase = `https://${nextBase}`;
-    if (!nextBase) {
-      toast.error('请先填写 Base URL');
-      return;
-    }
-    const key = apiKey.trim() || initial.apiKey;
-    if (!key) {
-      toast.error('请先填写 API Key');
-      return;
-    }
-
     setLoadingModels(true);
     try {
-      const list = await fetchModels(protocol, nextBase, key);
+      const next = normalizedValue();
+      const list = await fetchModels(next.protocol, next.baseURL, next.apiKey);
       if (list.length === 0) {
         toast.error('没有获取到可用模型');
         return;
@@ -329,7 +317,7 @@ export function SettingsForm({ initial, onSave, onTest, onSaved }: SettingsFormP
             type={showKey ? 'text' : 'password'}
             autoComplete="off"
             className="pr-12"
-            placeholder={initial.apiKey ? '已配置（留空保持不变）' : KEY_PLACEHOLDER[protocol]}
+            placeholder={canReuseKey ? '已配置（留空保持不变）' : KEY_PLACEHOLDER[protocol]}
             value={apiKey}
             onChange={event => setApiKey(event.target.value)}
           />
@@ -411,8 +399,8 @@ export function SettingsForm({ initial, onSave, onTest, onSaved }: SettingsFormP
           {testing && <Loader2 className="size-4 animate-spin" />}
           {testing ? '测试中…' : '测试连接'}
         </Button>
-        <Button className="h-12 flex-1" onClick={submit}>
-          保存
+        <Button className="h-12 flex-1" onClick={submit} disabled={saving}>
+          {saving ? '保存中…' : '保存'}
         </Button>
       </div>
 

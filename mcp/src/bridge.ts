@@ -1,5 +1,6 @@
 import type { WebSocket } from 'ws';
 import type { RawState } from '../../packages/ggb-core/src/types.ts';
+import { nextSnapshot } from '../../packages/daemon/src/bridge-snapshot.ts';
 
 /** One authenticated canvas connection, owned by one product session. */
 export class CanvasBridge {
@@ -15,26 +16,25 @@ export class CanvasBridge {
   get connected() { return this.socket?.readyState === 1; }
 
   attach(socket: WebSocket) {
-    if (this.connected) {
+    if (this.socket) {
       // A host may open the delivery preview after its generation panel.
       // Hand control to the new view; the retired view must not retry.
       this.rejectPending('画板已切换到新页面，请重新读取状态后继续。');
-      this.socket!.close(4001, '画板已在另一页面打开');
+      this.socket.close(4001, '画板已在另一页面打开');
     }
+    this.snapshot = null;
     this.socket = socket;
     socket.on('message', data => {
+      if (this.socket !== socket) return;
       let message;
       try { message = JSON.parse(data.toString()); } catch { return; }
+      if (!message || typeof message !== 'object') return;
       const pending = this.pending.get(message.id);
       if (!pending) return;
       clearTimeout(pending.timer);
       this.pending.delete(message.id);
       if (message.error) pending.reject(new Error(String(message.error)));
-      else {
-        const state = message.payload?.state ?? message.payload;
-        if (state?.objects && state?.commands) this.snapshot = state;
-        pending.resolve(message.payload);
-      }
+      else pending.resolve(message.payload);
     });
     socket.once('close', () => {
       if (this.socket !== socket) return;
@@ -50,17 +50,23 @@ export class CanvasBridge {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`画板请求超时：${op}`));
+        reject(new Error(`GGB_CALL_TIMEOUT: 画板请求超时：${op}`));
       }, timeoutMs);
-      this.pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-      this.socket!.send(JSON.stringify({ id, op, args }), error => {
-        if (!error) return;
-        const pending = this.pending.get(id);
-        if (!pending) return;
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(error);
+      this.pending.set(id, {
+        resolve: value => {
+          this.snapshot = nextSnapshot(this.snapshot, op, value);
+          resolve(value as T);
+        },
+        reject, timer,
       });
+      const fail = (error: unknown) => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        reject(error);
+      };
+      try {
+        this.socket!.send(JSON.stringify({ id, op, args }), error => { if (error) fail(error); });
+      } catch (error) { fail(error); }
     });
   }
 

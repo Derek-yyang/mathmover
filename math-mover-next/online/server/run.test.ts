@@ -46,7 +46,6 @@ it('runs the bundled OpenCode, edits a temporary draft and applies it through th
   await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
   fixture.baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
   const events: any[] = []; let applied: string[] = [];
-  let channel: CanvasChannel;
   const state = () => ({ commands: applied, names: applied.length ? ['E', 'P'] : [],
     objects: applied.length ? { E: { type: 'conic', value: 'x²/9 + y²/4 = 1', independent: true }, P: { type: 'point', value: '(3,0)', independent: false } } : {},
     sliders: [], png: null, pngSource: 'none', generation: 1 });
@@ -57,7 +56,7 @@ it('runs the bundled OpenCode, edits a temporary draft and applies it through th
     const payload = message.op === 'apply' ? { state: state(), applied, failedFirstPass: [], durationMs: 1 } : state();
     queueMicrotask(() => channel.receive({ type: 'canvas-result', id: message.id, payload }));
   } } as Socket;
-  channel = new CanvasChannel(socket);
+  const channel = new CanvasChannel(socket);
   const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 45000);
   try {
     await runOnline(channel, { text: '创建一个椭圆和动点。' }, controller.signal);
@@ -101,11 +100,11 @@ it('temporarily publishes attached images and forwards their public URLs to the 
   try {
     await runOnline(channel, {
       text: '请识别这张题图。',
-      images: [{
+      images: ['function.png', 'same-image.png'].map(name => ({
         mediaType: 'image/png',
-        base64: readFileSync('public/workflow-preview/function.png').toString('base64'),
-        name: 'function.png',
-      }],
+        base64: readFileSync(new URL('../../public/workflow-preview/function.png', import.meta.url)).toString('base64'),
+        name,
+      })),
     }, controller.signal);
     expect(requests).toBe(1);
     const userMessage = requestBodies[0].messages.find((message: any) => message.role === 'user');
@@ -116,7 +115,8 @@ it('temporarily publishes attached images and forwards their public URLs to the 
         image_url: expect.objectContaining({ url: expectedUrl }),
       }),
     ]));
-    expect(blobFixture.deleted).toContain(expectedUrl);
+    expect(blobFixture.puts).toHaveLength(1);
+    expect(blobFixture.deleted).toEqual([expectedUrl]);
     expect(JSON.stringify(requestBodies[0].messages)).not.toContain('data:image/');
     expect(JSON.stringify(requestBodies[0].messages)).not.toContain('已从题图提取并验证的数学信息');
     expect(events.filter((message: any) => message.type === 'event' && message.event?.kind === 'error')).toEqual([]);

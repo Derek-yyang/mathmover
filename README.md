@@ -128,18 +128,25 @@ LLM 负责理解题意和安排构造顺序，具体几何对象由 GeoGebra 执
 
 ```text
 math-mover-next/         Next 工作台与产品首页
+math-mover-next/site/    Cloudflare Pages 官网静态构建入口
+math-mover-next/online/  独立部署的在线体验工作台
+math-mover-next/functions/  安装包下载与自动更新代理
 packages/agent-runtime/  Claude Code、Codex、dsh、OpenCode 的运行时适配
+packages/dsh-runtime/    DeepSeek Harness 的 MathMover profile
 packages/ggb-core/       GeoGebra 命令目录、SOP、校验与语义检查
 packages/daemon/         本地 daemon、WebSocket、MCP 工具面与课件存储
 desktop/                 Electron 桌面壳、安装器与自动更新
+mcp/                     独立 MCP 服务与宿主内嵌画板
+mobile/                  React、Vite 与 Capacitor Android 客户端
 skills/                  四类数学题目的建模知识和写法卡
 ggb_commands.json        GeoGebra 命令目录
 docs/assets/             README 演示动图、视频与封面
+docs/history/            已完成迁移、旧评测体系与早期架构决策
 ```
 
 ## 数据与隐私
 
-MathMover 当前没有线上工作台，也不需要 MathMover 账号。模型请求由桌面端直接发往你配置的 API 服务或本机 Agent。
+桌面端无需 MathMover 账号，模型请求由桌面端直接发往你配置的 API 服务或本机 Agent。独立的在线体验版通过服务器运行 Agent，课件和聊天记录仅保留在当前页面，刷新后清空。部分模型接口需要临时上传题图和画板截图并生成公网链接，详见[在线体验的数据处理说明](./math-mover-next/online/README.md)。
 
 以下内容保存在 Windows 的 `%LOCALAPPDATA%\MathMover`，或 Mac 的 `~/Library/Application Support/MathMover`：
 
@@ -172,11 +179,11 @@ MathMover 当前没有线上工作台，也不需要 MathMover 账号。模型�
 
 **能直接在线使用吗？**
 
-当前版本统一通过桌面端运行。产品首页只用于介绍、演示和下载。
+产品首页提供演示和下载。仓库另有可独立部署的[在线体验版](./math-mover-next/online/README.md)，需要配置模型服务或使用自己的模型。
 
 **模型 API 密钥放在哪里？**
 
-保存在本机应用数据目录。界面只显示密钥末尾几位，重新保存时留空表示不替换原密钥。
+桌面端保存在本机应用数据目录。界面只显示密钥末尾几位，重新保存时留空表示不替换原密钥。在线体验版的自定义密钥只保留在当前页面内存中，生成时随请求传给服务端。
 
 **换电脑后课件还在吗？**
 
@@ -184,10 +191,15 @@ MathMover 当前没有线上工作台，也不需要 MathMover 账号。模型�
 
 ## 开发与反馈
 
-运行工作区测试：
+在仓库根目录运行核心包测试和类型检查，也可以单独运行桌面端、工作台和 MCP 测试。MCP 测试会先构建画板，需要已安装的 GeoGebra 资源。
 
 ```powershell
 npm test
+npm run typecheck --workspaces --if-present
+node --test desktop/scripts/*.test.cjs
+node --test math-mover-next/tests/*.test.mjs
+npm --prefix mcp test
+npx vitest run mobile/test
 ```
 
 提交 bug 时，最好附上：

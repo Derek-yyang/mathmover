@@ -1,5 +1,7 @@
 import { ensureGGBLoaded, GGB_CODEBASE } from '@/lib/ggb-runtime';
 import { attachGgbBridge } from '@/lib/ggb-bridge';
+import { auditConstruction } from '@mathmover/ggb-core/probe';
+import { newId } from './lib/store';
 
 type GgbApi = any;
 
@@ -12,7 +14,7 @@ export interface GgbCanvas {
 export async function createGgbCanvas(container: HTMLElement): Promise<GgbCanvas> {
   await ensureGGBLoaded();
 
-  const id = `ggb-${crypto.randomUUID()}`;
+  const id = `ggb-${newId()}`;
   container.id = id;
 
   const api = await new Promise<GgbApi>((resolve, reject) => {
@@ -40,7 +42,7 @@ export async function createGgbCanvas(container: HTMLElement): Promise<GgbCanvas
         resolve(value);
       },
     };
-    const applet = new (window as any).GGBApplet(params, true);
+    const applet = new window.GGBApplet(params, true);
     // 移动端先走 2D codebase；4.x/5.x 的 web3d 在部分 WebView 上会渲染空白。
     applet.setHTML5Codebase(GGB_CODEBASE.replace(/web3d\/$/, 'web/'), true);
     container.replaceChildren();
@@ -78,13 +80,19 @@ export async function createGgbCanvas(container: HTMLElement): Promise<GgbCanvas
   };
 
   return {
-    getState: () => call('getState'),
-    apply: (commands, incremental = false) => call('apply', {
-      commands,
-      incremental,
-      // 增量时账本仍是完整清单；非增量时整份替换。
-      ledger: incremental ? [...ledger, ...commands] : commands,
-    }),
+    getState: async () => {
+      const state = await call<any>('getState');
+      return { ...state, audit: auditConstruction(api, ledger) };
+    },
+    apply: async (commands, incremental = false) => {
+      const result = await call<any>('apply', {
+        commands,
+        incremental,
+        // 增量时账本仍是完整清单；非增量时整份替换。
+        ledger: incremental ? [...ledger, ...commands] : commands,
+      });
+      return { ...result, audit: result.audit ?? auditConstruction(api, ledger) };
+    },
     reset: () => { void call('reset'); },
   };
 }

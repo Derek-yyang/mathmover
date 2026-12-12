@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function GET(req: Request) {
-  if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return Response.json({ ...publicConfig(), transport: 'websocket', persistence: 'page-memory' });
+  if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return Response.json({ ...publicConfig(), transport: 'websocket', persistence: 'browser-indexeddb' });
   const origin = req.headers.get('origin');
   let sameOrigin = false;
   try { sameOrigin = Boolean(origin && new URL(origin).host === new URL(req.url).host); } catch { /* Invalid origins are rejected. */ }
@@ -24,6 +24,7 @@ export async function GET(req: Request) {
     ws.on('message', data => {
       let message: RunInput & { type?: string; id?: string; payload?: unknown; error?: string };
       try { message = JSON.parse(String(data)); } catch { ws.close(1008, 'invalid JSON'); return; }
+      if (!message || typeof message !== 'object') { ws.close(1008, 'invalid message'); return; }
       if (message.type === 'canvas-result') { channel.receive(message); return; }
       if (message.type === 'cancel') { controller.abort(); return; }
       if (started) { ws.close(1008, 'one run per connection'); return; }

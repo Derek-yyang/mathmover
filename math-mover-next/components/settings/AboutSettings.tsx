@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ExternalLink, Github, Globe, History, MessageSquare } from 'lucide-react';
 import { ReleaseNotesDialog } from '@/components/dashboard/ReleaseNotesDialog';
-import { version as buildVersion } from '../../../desktop/package.json';
+import desktopPackage from '../../../desktop/package.json';
 
 const links = [
   { label: '官网', href: 'https://mathmover.top', icon: Globe },
@@ -12,7 +12,7 @@ const links = [
 ];
 
 /** 产品身份与项目入口；版本由设置侧栏显示。 */
-export default function AboutSettings({ version = buildVersion }: { version?: string }) {
+export default function AboutSettings({ version = desktopPackage.version }: { version?: string }) {
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   return <section aria-labelledby="about-mathmover-title" className="flex min-h-full flex-col py-3">
     <div className="flex items-center gap-4">

@@ -1,6 +1,7 @@
 import http from 'node:http';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { put } from '@vercel/blob';
 import type { OnlineModelConfig } from '../model-config';
 
@@ -19,41 +20,38 @@ async function uploadDataImage(value: string) {
   return blob.url;
 }
 
-async function replaceInlineImages(value: unknown, onUpload: (url: string) => void): Promise<unknown> {
-  if (Array.isArray(value)) return Promise.all(value.map(item => replaceInlineImages(item, onUpload)));
+async function replaceInlineImages(value: unknown, upload: typeof uploadDataImage): Promise<unknown> {
+  if (Array.isArray(value)) return Promise.all(value.map(item => replaceInlineImages(item, upload)));
   if (!value || typeof value !== 'object') return value;
   const record = value as Record<string, any>;
 
   if ((record.type === 'image_url' || record.type === 'input_image') && record.image_url) {
     const url = typeof record.image_url === 'string' ? record.image_url : record.image_url.url;
     if (typeof url === 'string' && url.startsWith('data:image/')) {
-      const publicUrl = await uploadDataImage(url);
+      const publicUrl = await upload(url);
       if (publicUrl) {
         if (typeof record.image_url === 'string') record.image_url = publicUrl;
         else record.image_url.url = publicUrl;
-        onUpload(publicUrl);
       }
     }
   }
 
   if (record.type === 'image' && record.source?.type === 'base64' && typeof record.source.data === 'string') {
-    const publicUrl = await uploadDataImage(`data:${record.source.media_type};base64,${record.source.data}`);
+    const publicUrl = await upload(`data:${record.source.media_type};base64,${record.source.data}`);
     if (publicUrl) {
       record.source = { type: 'url', url: publicUrl };
-      onUpload(publicUrl);
     }
   }
 
   if (record.inlineData?.mimeType && typeof record.inlineData.data === 'string') {
-    const publicUrl = await uploadDataImage(`data:${record.inlineData.mimeType};base64,${record.inlineData.data}`);
+    const publicUrl = await upload(`data:${record.inlineData.mimeType};base64,${record.inlineData.data}`);
     if (publicUrl) {
       record.fileData = { mimeType: record.inlineData.mimeType, fileUri: publicUrl };
       delete record.inlineData;
-      onUpload(publicUrl);
     }
   }
 
-  await Promise.all(Object.values(record).map(item => replaceInlineImages(item, onUpload)));
+  await Promise.all(Object.values(record).map(item => replaceInlineImages(item, upload)));
   return value;
 }
 
@@ -61,12 +59,30 @@ async function replaceInlineImages(value: unknown, onUpload: (url: string) => vo
  * before forwarding the request to the configured provider. */
 export async function listenProviderProxy(config: OnlineModelConfig, onUpload: (url: string) => void) {
   const prefix = `/${randomBytes(18).toString('hex')}/v1`;
+  // A model may resend the whole conversation on each tool step. Reuse images only within this run.
+  const uploads = new Map<string, ReturnType<typeof uploadDataImage>>();
+  const upload = (image: string) => {
+    const key = createHash('sha256').update(image).digest('hex');
+    const existing = uploads.get(key);
+    if (existing) return existing;
+    const pending = uploadDataImage(image).then(url => {
+      if (url) onUpload(url);
+      return url;
+    }).catch(error => {
+      uploads.delete(key);
+      throw error;
+    });
+    uploads.set(key, pending);
+    return pending;
+  };
   const server = http.createServer(async (req, res) => {
     if (!req.url?.startsWith(`${prefix}/`)) {
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'Not found' } }));
       return;
     }
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
     try {
       const chunks: Buffer[] = []; let size = 0;
       for await (const chunk of req) {
@@ -75,7 +91,8 @@ export async function listenProviderProxy(config: OnlineModelConfig, onUpload: (
         chunks.push(Buffer.from(chunk));
       }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-      await replaceInlineImages(body, onUpload);
+      if (res.destroyed) return;
+      await replaceInlineImages(body, upload);
       const upstream = new URL(config.baseUrl.replace(/\/$/, '') + req.url.slice(prefix.length));
       const headers = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
@@ -86,16 +103,17 @@ export async function listenProviderProxy(config: OnlineModelConfig, onUpload: (
         method: req.method,
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(260000),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(260000)]),
       });
       const responseHeaders: Record<string, string> = {};
       response.headers.forEach((value, key) => {
         if (!['content-encoding', 'content-length', 'transfer-encoding', 'connection'].includes(key)) responseHeaders[key] = value;
       });
       res.writeHead(response.status, responseHeaders);
-      if (response.body) Readable.fromWeb(response.body as any).pipe(res);
+      if (response.body) await pipeline(Readable.fromWeb(response.body as any), res);
       else res.end();
     } catch (error) {
+      if (res.destroyed || res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: error instanceof Error ? error.message : '模型请求转发失败。' } }));
     }
@@ -104,6 +122,13 @@ export async function listenProviderProxy(config: OnlineModelConfig, onUpload: (
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}${prefix}` };
+  const close = async () => {
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    await Promise.allSettled(uploads.values());
+  };
+  return { close, url: `http://127.0.0.1:${(server.address() as { port: number }).port}${prefix}` };
 }
 

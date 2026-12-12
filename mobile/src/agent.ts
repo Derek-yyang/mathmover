@@ -5,6 +5,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { z } from 'zod';
 import type { ModelProtocol } from './lib/store';
+import { constructionInstructions, inspectConstruction } from './construction';
 
 export type SpikeEvent =
   | { type: 'delta'; text: string }
@@ -53,23 +54,6 @@ function buildModel(
   }
 }
 
-function instructions(mode: RunMode) {
-  const lines = [
-    '你是 MathMover 的 GeoGebra 构造助手，面向中学数学。',
-    '收到题目或题图后，先调用 ggb_get_state 读取当前画布。',
-    '然后调用 ggb_apply 把 GeoGebra 指令下发到画布。',
-    '必须调用工具，不要只在回复里描述构造步骤。',
-    'GeoGebra 语法示例：A=(0,0)；c: (x-1)^2+(y-2)^2=4；f(x)=x^2。',
-    '如果 apply 回执里有失败行，修正后再次调用 ggb_apply。',
-  ];
-  if (mode === 'modify') {
-    lines.push('这是修改现有图形的请求：保留已有对象，只把新增或需要重定义的指令用 incremental=true 下发。');
-  } else {
-    lines.push('这是新建图形的请求：用 incremental=false 下发完整指令清单。');
-  }
-  return lines.join('\n');
-}
-
 function createAgent(
   config: AgentConfig,
   mode: RunMode,
@@ -79,7 +63,7 @@ function createAgent(
 ) {
   return new ToolLoopAgent({
     model: buildModel(config, fetchImpl, 'mathmover'),
-    instructions: instructions(mode),
+    instructions: constructionInstructions(mode),
     stopWhen: stepCountIs(8),
     onError: ({ error }) => { console.error('[agent-error]', error); },
     tools: {
@@ -93,11 +77,12 @@ function createAgent(
             objects: state.objects,
             sliders: state.sliders,
             commands: state.commands,
+            audit: state.audit,
           };
         },
       }),
       ggb_apply: tool({
-        description: '把 GeoGebra 指令应用到画布。incremental=true 表示保留现有对象，只叠加新指令。',
+        description: '把 GeoGebra 指令应用到画布，并返回命令校验、动点语义检查和执行体检。incremental=true 表示保留现有对象，只叠加新指令。',
         inputSchema: z.object({
           commands: z.union([z.array(z.string()), z.string()]),
           incremental: z.boolean().optional(),
@@ -107,6 +92,7 @@ function createAgent(
             .map(line => line.trim())
             .filter(Boolean);
           const isIncremental = incremental === true;
+          const validation = inspectConstruction(lines);
           onEvent({ type: 'tool', name: 'ggb_apply', input: { commands: lines, incremental: isIncremental } });
           const result = await ggb.apply(lines, isIncremental);
           onEvent({
@@ -115,6 +101,8 @@ function createAgent(
             input: {
               applied: result.applied,
               failed: result.failedFirstPass,
+              audit: result.audit,
+              validation,
               generation: result.state?.generation,
               objects: Object.keys(result.state?.objects ?? {}),
             },
@@ -122,6 +110,8 @@ function createAgent(
           return {
             applied: result.applied,
             failedFirstPass: result.failedFirstPass,
+            audit: result.audit,
+            validation,
             durationMs: result.durationMs,
             generation: result.state?.generation,
             objects: result.state?.objects,

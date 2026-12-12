@@ -28,7 +28,12 @@ async function setup() {
     const binding = await (await request('/api/coursewares/windows', { method: 'POST', body: JSON.stringify({ windowId }) })).json();
     const ws = new WebSocket(`ws://127.0.0.1:${wsPort}`); sockets.push(ws);
     await new Promise<void>((resolve, reject) => { ws.once('open', () => resolve()); ws.once('error', reject); });
-    ws.on('message', raw => { const msg = JSON.parse(raw.toString()); ws.send(JSON.stringify({ id: msg.id, payload: { commands: [marker], names: [], objects: {}, sliders: [], png: null, pngSource: 'none', generation: 1 } })); });
+    ws.on('message', raw => {
+      const msg = JSON.parse(raw.toString());
+      const state = { commands: [marker], names: [], objects: {}, sliders: [], png: null, pngSource: 'none', generation: 1 };
+      const payload = msg.op === 'apply' ? { state } : msg.op === 'reset' ? true : state;
+      ws.send(JSON.stringify({ id: msg.id, payload }));
+    });
     ws.send(JSON.stringify({ type: 'hello', windowId, bindingToken: binding.bindingToken }));
     await new Promise<void>((resolve, reject) => {
       const deadline = Date.now() + 2000;
@@ -39,6 +44,20 @@ async function setup() {
   return { store, bridge, request, connect, port, root };
 }
 describe('library HTTP and window ownership', () => {
+  it('keeps apply snapshots bound to their windows and invalidates them on reset', async () => {
+    const s = await setup();
+    await s.connect('a', 'A');
+    await s.connect('b', 'B');
+    const a = s.bridge.forWindow('a');
+    const b = s.bridge.forWindow('b');
+    await b.call('getState');
+    await a.call('apply');
+    expect(a.snapshot?.commands).toEqual(['A']);
+    expect(s.bridge.snapshot?.commands).toEqual(['B']);
+    await a.call('reset');
+    expect(a.snapshot).toBeNull();
+    expect(b.snapshot?.commands).toEqual(['B']);
+  });
   it('persists projects and pins through authenticated organization endpoints', async () => {
     const s = await setup();
     s.store.save({ id: 'org-test', expectedRevision: 0, title: '椭圆', commands: [], messages: [] });

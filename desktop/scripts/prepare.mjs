@@ -104,7 +104,7 @@ if (!fs.existsSync(path.join(nextDest, 'server.js'))) die('build/next 里没有 
 // 用黑名单而不是白名单：未来 Next 若多出必需文件，最坏是漏裁，不会把应用裁坏。
 const PRUNE = [
   'site',                  // 官网静态导出；桌面构建把 / 重定向到 /dashboard，用不到
-  'online', 'tests', 'supabase', 'spike-out', 'projects',
+  'online', 'tests', 'spike-out', 'projects',
   'tsconfig.tsbuildinfo', 'tsconfig.json', 'eslint.config.mjs',
   'next.config.ts', 'postcss.config.mjs', 'package-lock.json', 'README.md',
 ];

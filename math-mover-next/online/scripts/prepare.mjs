@@ -13,7 +13,7 @@ await build({ entryPoints: [path.join(root, 'packages/daemon/src/mcp-stdio.ts')]
   // Asset root is supplied by the run. import.meta is never used for root discovery here.
 });
 fs.cpSync(path.join(frontend, 'public'), path.join(online, 'public'), { recursive: true });
-// @vercel/functions imports ws at runtime. Keep it under the app root so it is
+// The WebSocket upgrade handler imports ws at runtime. Keep it under the app root so it is
 // resolvable from the generated route module and included by the function trace.
 fs.cpSync(path.join(frontend, 'node_modules/ws'), path.join(online, 'node_modules/ws'), { recursive: true });
 // Keep the shared knowledge assets in a known, traced location in the function bundle.

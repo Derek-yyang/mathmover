@@ -130,7 +130,7 @@ export interface ObjectSummary {
 /**
  * PNG 通道来源，用于回归比对与降级诊断。
  *
- * 2026-10-09 spike 实测（headless Chrome + swiftshader，见 scripts/spike-ggb-png.mjs）：
+ * 2026-10-09 spike 实测（headless Chrome + swiftshader）：
  *   - `applet-export`：**不存在**。classic applet 的 api 面没有 `exportPNG`
  *     （计划原文设想的主通道是错的，已证伪）。
  *   - `host-screenshot`：**唯一可用通道，且渲染完全正确**（线/点/标签/曲线颜色
@@ -189,11 +189,21 @@ export interface RawState {
 
 export interface RawApplyResult {
   applied: string[];
-  /** 第一遍失败、300ms 后补漏的行 */
+  /** 补漏后仍未成功，或体检确认没有建立对象的行。 */
   failedFirstPass: string[];
   durationMs: number;
+  /** 宿主执行器在回放后得到的体检结果；旧宿主可缺省。 */
+  audit?: AuditResult;
   /** 重放后立刻回一份状态，省一次往返 */
   state: RawState;
+}
+
+/** 宿主执行器一次回放的完整回执。 */
+export interface CommandExecutionResult {
+  applied: string[];
+  /** 补漏后仍未成功，或体检确认没有建立对象的行。 */
+  failedFirstPass: string[];
+  audit: AuditResult;
 }
 
 /** Stored with the revision payload; manual names are never replaced by AI titles. */
@@ -281,7 +291,7 @@ export interface DiffResult {
 /** 执行器回放一条指令的单次尝试结果。 */
 export interface ApplyResult {
   applied: string[];
-  /** 第一遍失败、300ms 后补漏的行 */
+  /** 补漏后仍未成功，或体检确认没有建立对象的行。 */
   failedFirstPass: string[];
   durationMs: number;
   audit: AuditResult;

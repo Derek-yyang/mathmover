@@ -162,6 +162,25 @@ describe('GgbTools.apply 的工作稿与增量', () => {
     expect(readConstructionFile(cfg())).toEqual(['A = (0, 0)', 'B = (9, 9)']);
   });
 
+  it('apply 超时后不把整份清单报成已成功', async () => {
+    const bridge = {
+      connected: true,
+      snapshot: { commands: [] } as never,
+      call: async (method: string) => {
+        if (method === 'apply') throw new Error('GGB_CALL_TIMEOUT: 画板 apply 超时');
+        return {
+          commands: ['A = (0, 0)'], names: ['A'], objects: {}, sliders: [],
+          png: null, pngSource: 'none', generation: 1,
+        };
+      },
+    } as unknown as Pick<GgbBridgeClient, 'connected' | 'snapshot' | 'call'>;
+    const result = await new GgbTools(bridge, cfg()).apply(['A = (0, 0)']);
+
+    expect(result.unconfirmed).toBe(true);
+    expect(result.applied).toEqual([]);
+    expect(result.state.degradedReasons).toContain('apply-timeout-unconfirmed');
+  });
+
   it('readConstruction / writeConstruction 走同一份文件', async () => {
     const { bridge } = fakeBridge([]);
     const tools = new GgbTools(bridge, cfg());

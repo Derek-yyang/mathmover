@@ -289,7 +289,8 @@ export class GgbTools {
       return {
         state,
         diff: diffCommands(before, state.commands),
-        applied: list,
+        // 超时后无法证明任何一行已成功应用；宁可不给成功回执，也不能把整份清单报成成功。
+        applied: [],
         failedFirstPass: [],
         durationMs: APPLY_TIMEOUT_MS,
         unconfirmed: true,

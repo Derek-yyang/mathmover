@@ -192,6 +192,16 @@ describe('resolveRuntimeTarget — 自带二进制（opencode 作为依赖装进
     expect(target!.prefixArgs).toEqual([]);
   });
 
+  it('从仓库根目录也能找到独立安装的前端二进制', () => {
+    const root = fakeTree({});
+    const frontend = path.join(root, 'math-mover-next');
+    const binary = path.join(frontend, 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe');
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(path.join(frontend, 'package.json'), '{}');
+    fs.writeFileSync(binary, '');
+    expect(resolveRuntimeTarget({ id: 'opencode', executable: 'opencode' })?.command).toBe(binary);
+  });
+
   it('跳过包装包 opencode-ai 的启动壳（那是 postinstall 才成形的，跳过脚本就成了报错壳）', () => {
     const root = fakeTree({
       'opencode-ai': [path.join('bin', 'opencode.exe')],

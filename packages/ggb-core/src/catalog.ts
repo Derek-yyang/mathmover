@@ -22,9 +22,6 @@
  * `ZoomIn(2)`、`CenterView((0,0))` 这些合法命令全误报成无效（实测踩过）。
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-
 export interface CommandSignature {
   args: string[];
   result: string;
@@ -37,7 +34,7 @@ export interface CommandSignature {
   views?: string[];
 }
 
-interface RawCatalog {
+export interface RawCatalog {
   constructors: Record<string, string[]>;
   attributes: string[];
   globals: string[];
@@ -62,13 +59,8 @@ export interface Catalog {
   expressionFunctions: Set<string>;
 }
 
-let cached: { root: string; value: Catalog } | null = null;
-
-/** 读并索引命令目录。按 rootDir 记忆化——那份 JSON 一生只读一次。 */
-export function loadCatalog(rootDir: string): Catalog {
-  if (cached && cached.root === rootDir) return cached.value;
-  const raw = JSON.parse(fs.readFileSync(path.join(rootDir, 'ggb_commands.json'), 'utf-8')) as RawCatalog;
-
+/** Index an already-loaded command catalog. Browser hosts may pass bundled JSON. */
+export function createCatalog(raw: RawCatalog): Catalog {
   const constructors = new Map<string, { views: string[] }>();
   const canonical = new Map<string, string>();
   for (const [view, names] of Object.entries(raw.constructors)) {
@@ -99,7 +91,6 @@ export function loadCatalog(rootDir: string): Catalog {
     constructors, canonical, attributes, globals, aliases, signatures, rejected,
     expressionFunctions: new Set((raw.expression_functions ?? []).map((n) => String(n).toLowerCase())),
   };
-  cached = { root: rootDir, value };
   return value;
 }
 
@@ -304,10 +295,9 @@ export function inspectLine(
   types: Map<string, string>,
   localFunctions: Set<string>,
   mode: string | null = null,
-  catalog?: Catalog,
-  rootDir?: string,
+  catalog: Catalog,
 ): LineInspection {
-  const cat = catalog ?? loadCatalog(rootDir ?? process.cwd());
+  const cat = catalog;
   const lhs = LHS_RE.exec(line);
   const expression = lhs ? line.slice(lhs[0].length) : line;
   const problems: CallProblem[] = [];
@@ -422,8 +412,8 @@ export interface LedgerCheck {
   mode: string | null;
 }
 
-export function inspectLedger(lines: string[], catalog?: Catalog, rootDir?: string, initialMode: string | null = '2D'): LedgerCheck {
-  const cat = catalog ?? loadCatalog(rootDir ?? process.cwd());
+export function inspectLedger(lines: string[], catalog: Catalog, initialMode: string | null = '2D'): LedgerCheck {
+  const cat = catalog;
   const types = new Map<string, string>();
   const localFunctions = new Set<string>();
   const problems: LedgerCheck['problems'] = [];

@@ -4,7 +4,7 @@
  * **递送通道与模型能力是两回事**：这里只管「CLI 怎么收图」，模型能不能看懂不建模
  * （对齐 OpenDesign——它的 RuntimeModelOption 连 vision 标志都没有，换多模态模型即可）。
  *
- * 三条通道（2026-10-10 实测，见 scripts/diag-image-input.mjs）：
+ * 三条通道（2026-10-10 实测）：
  * - `'stdin-json'`  claude：`--input-format stream-json` 的 stdin JSONL 行，
  *   `user.message.content[]` 里放 Anthropic image 块（必须配 --output-format stream-json）
  * - `'argv-paths'`  codex：`-i <file>...` 变长旗标收文件路径——**prompt 前必须 `--` 终结**，

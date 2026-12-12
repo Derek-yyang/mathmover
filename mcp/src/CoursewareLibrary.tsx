@@ -130,7 +130,7 @@ export function CoursewareLibrary({ open, onClose, currentId, managementToken, b
       <nav className="library-list" aria-label="已保存课件" aria-busy={loading}>
         {loading ? <p className="library-empty" role="status">正在读取课件…</p> : filtered.map(item => <div key={item.id} className={`library-row ${item.id === currentId ? 'current' : ''}`}>
           <button className="library-select" disabled={busy} aria-current={item.id === currentId ? 'page' : undefined} onClick={() => void select(item)} title={item.title}>
-            <span className="library-item-title">{item.title}</span><span className="library-item-date">{new Date(item.createdAt).toLocaleDateString('zh-CN')}</span>
+            <span className="library-item-title">{item.title}</span><span className="library-item-date">{Number.isFinite(Date.parse(item.createdAt)) ? new Date(item.createdAt).toLocaleDateString('zh-CN') : '日期未知'}</span>
             {openingId === item.id ? <LoaderCircle className="spinner library-current-icon" size={14} /> : item.id === currentId && <Check className="library-current-icon" size={14} />}
           </button>
           <div className="library-row-actions"><button disabled={busy} aria-label={`重命名 ${item.title}`} title="重命名" onClick={() => begin({ kind: 'rename', item })}><Pencil size={14} /></button><button disabled={busy} aria-label={`删除 ${item.title}`} title="删除" onClick={() => begin({ kind: 'delete', item })}><Trash2 size={14} /></button></div>

@@ -123,7 +123,7 @@ async function proxyDownload({ request, params, waitUntil }: PagesFunctionContex
 export const onRequestGet = proxyDownload;
 export const onRequestHead = proxyDownload;
 
-export function onRequest({ request }: PagesFunctionContext): Response {
+export function onRequest(): Response {
   return new Response('Method Not Allowed', {
     status: 405,
     headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' },

@@ -1,4 +1,9 @@
 import path from 'node:path';
 import { defineConfig } from 'vitest/config';
-export default defineConfig({ resolve: { alias: { '@': path.resolve(__dirname, '..') } },
-  test: { include: ['online/server/*.test.ts'], testTimeout: 60000 } });
+
+const frontend = path.resolve(__dirname, '..');
+export default defineConfig({
+  root: frontend,
+  resolve: { alias: { '@': frontend } },
+  test: { include: ['online/server/*.test.ts'], testTimeout: 60000 },
+});

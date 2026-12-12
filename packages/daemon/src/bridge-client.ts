@@ -12,8 +12,10 @@
 import { WebSocketServer, type WebSocket } from 'ws';
 import { GGB_ERROR, type RawState } from '@mathmover/ggb-core';
 import { randomBytes } from 'node:crypto';
+import { nextSnapshot } from './bridge-snapshot.ts';
 
 export interface Pending {
+  op: string;
   socket: WebSocket;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
@@ -27,7 +29,7 @@ export class GgbBridgeClient {
   private live = new Set<WebSocket>();
   private windows = new Map<string, WebSocket>();
   private tickets = new Map<string, { token: string; expires: number }>();
-  private states = new Map<string, RawState>();
+  private states = new WeakMap<WebSocket, RawState | null>();
   private pending = new Map<string, Pending>();
   private seq = 0;
   private lastState: RawState | null = null;
@@ -48,7 +50,7 @@ export class GgbBridgeClient {
   }
 
   get snapshot(): RawState | null {
-    return this.lastState;
+    return this.socket ? this.states.get(this.socket) ?? null : this.lastState;
   }
 
   onConnectionChange(cb: (connected: boolean) => void): () => void {
@@ -83,7 +85,7 @@ export class GgbBridgeClient {
         ws.on('message', (data) => this.onMessage(data.toString(), ws));
         ws.on('close', () => {
           this.live.delete(ws);
-          for (const [id, socket] of this.windows) if (socket === ws) { this.windows.delete(id); this.states.delete(id); }
+          for (const [id, socket] of this.windows) if (socket === ws) this.windows.delete(id);
           for (const [id, p] of this.pending) if (p.socket === ws) {
             clearTimeout(p.timer); p.reject(new Error(`${GGB_ERROR.SESSION_DEAD}: 请求绑定的画板已断开`)); this.pending.delete(id);
           }
@@ -97,6 +99,7 @@ export class GgbBridgeClient {
             return;
           }
 
+          this.lastState = this.states.get(ws) ?? null;
           this.socket = null;
           for (const cb of this.listeners) cb(false);
         });
@@ -112,6 +115,7 @@ export class GgbBridgeClient {
       return;
     }
 
+    if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'hello') {
       if (msg.windowId) {
         const ticket = this.tickets.get(msg.windowId);
@@ -131,10 +135,7 @@ export class GgbBridgeClient {
       clearTimeout(p.timer);
       if (msg.error) p.reject(new Error(msg.error));
       else {
-        if (isRawState(msg.payload)) {
-          this.lastState = msg.payload;
-          for (const [id, ws] of this.windows) if (ws === socket) this.states.set(id, msg.payload);
-        }
+        this.states.set(socket, nextSnapshot(this.states.get(socket) ?? null, p.op, msg.payload));
         p.resolve(msg.payload);
       }
     }
@@ -158,7 +159,10 @@ export class GgbBridgeClient {
     const client = this;
     return {
       get connected() { return client.windows.get(windowId)?.readyState === 1; },
-      get snapshot() { return client.states.get(windowId) ?? null; },
+      get snapshot() {
+        const socket = client.windows.get(windowId);
+        return socket ? client.states.get(socket) ?? null : null;
+      },
       call<T>(op: string, args?: unknown, timeoutMs?: number) { return client.call<T>(op, args, timeoutMs, windowId); },
     };
   }
@@ -178,12 +182,19 @@ export class GgbBridgeClient {
       }, limit);
 
       this.pending.set(id, {
+        op,
         socket,
         resolve: resolve as (v: unknown) => void,
         reject,
         timer,
       });
-      socket.send(JSON.stringify({ id, op, args }));
+      try {
+        socket.send(JSON.stringify({ id, op, args }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -201,8 +212,4 @@ export class GgbBridgeClient {
     this.socket = null;
     this.wss = null;
   }
-}
-
-function isRawState(v: unknown): v is RawState {
-  return !!v && typeof v === 'object' && Array.isArray((v as RawState).commands);
 }

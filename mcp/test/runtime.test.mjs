@@ -144,6 +144,18 @@ test('sessions have independent files, capabilities and persisted identities', a
   assert.equal(traversal.isError, true);
 });
 
+test('a missing creation date does not hide the rest of the courseware library', async t => {
+  const { client } = await fixture(t);
+  const legacy = await open(client, { title: '旧课件' });
+  const file = path.join(path.dirname(legacy.workfile), 'session.json');
+  const info = JSON.parse(await fs.readFile(file, 'utf8'));
+  delete info.createdAt;
+  await fs.writeFile(file, JSON.stringify(info));
+  await open(client, { title: '新课件' });
+  const list = await client.callTool({ name: 'mathmover_list_canvases', arguments: {} });
+  assert.deepEqual(JSON.parse(list.content[0].text).map(item => item.title), ['新课件', '旧课件']);
+});
+
 test('disconnects are explicit and preserve the draft; reconnect restores the same session', async t => {
   const { client } = await fixture(t);
   const canvas = await open(client);

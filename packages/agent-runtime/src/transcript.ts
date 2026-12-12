@@ -44,19 +44,21 @@ export function buildTranscript(turns: TranscriptTurn[]): string {
 
   // 总预算从最旧开始丢；末尾至少保留最近一轮
   const renderedTurns: string[] = [];
+  let length = 0;
   let dropped = 0;
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     const rendered = `## ${t.role}\n${escapeRoleMarkers(truncateMessage(t.content.trim()))}`;
-    const projected = renderedTurns.join('\n\n').length + rendered.length;
+    const projected = length + (renderedTurns.length ? 2 : 0) + rendered.length;
     if (renderedTurns.length > 0 && projected > MAX_TRANSCRIPT_TOTAL_CHARS) {
       dropped = i + 1;
       break;
     }
-    renderedTurns.unshift(rendered);
+    length = projected;
+    renderedTurns.push(rendered);
   }
 
-  const body = renderedTurns.join('\n\n');
+  const body = renderedTurns.reverse().join('\n\n');
   const header = dropped > 0 ? `## context warning\n（更早的 ${dropped} 轮对话已省略）\n\n` : '';
   return header + body;
 }

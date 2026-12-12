@@ -5,7 +5,7 @@ import { SettingsForm } from '../settings-form';
 interface SettingsScreenProps {
   hidden: boolean;
   initial: SettingsValue;
-  onSave: (next: SettingsValue) => void;
+  onSave: (next: SettingsValue) => Promise<void>;
   onTest: (next: SettingsValue) => Promise<void>;
 }
 

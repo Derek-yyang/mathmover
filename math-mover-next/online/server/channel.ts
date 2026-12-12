@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { RawState } from '@mathmover/ggb-core';
+import { nextSnapshot } from '../../../packages/daemon/src/bridge-snapshot';
 
 export interface Socket {
   readyState: number;
@@ -15,7 +16,7 @@ export class CanvasChannel {
   readonly socket: Socket;
   constructor(socket: Socket) { this.socket = socket; }
   get connected() { return this.live && this.socket.readyState === 1; }
-  get snapshot(): RawState | null { return null; }
+  snapshot: RawState | null = null;
   send(message: unknown) { if (this.connected) this.socket.send(JSON.stringify(message)); }
   call<T>(op: string, args?: unknown, timeout = 20000): Promise<T> {
     if (!this.connected) return Promise.reject(new Error('画板连接已断开。'));
@@ -27,8 +28,20 @@ export class CanvasChannel {
         // degrades a timed-out apply when it can recognize this prefix.
         reject(new Error(`GGB_CALL_TIMEOUT: 画板 ${op} 超过 ${timeout}ms 未返回（结果可能已生效但未确认）`));
       }, timeout);
-      this.pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-      this.send({ type: 'canvas', id, op, args });
+      this.pending.set(id, {
+        resolve: value => {
+          this.snapshot = nextSnapshot(this.snapshot, op, value);
+          resolve(value as T);
+        },
+        reject, timer,
+      });
+      try {
+        this.send({ type: 'canvas', id, op, args });
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
   receive(message: { type?: string; id?: string; payload?: unknown; error?: string }) {

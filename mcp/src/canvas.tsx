@@ -152,7 +152,7 @@ function Canvas({ info }: { info: CanvasInfo }) {
           if (!result) throw new Error('画板执行被中断，请读取状态后重试');
           ledgerRef.current = ledger ?? commands;
           restoreLedger.current(ledgerRef.current);
-          return { applied: commands, failedFirstPass: [] };
+          return result;
         },
       });
       api.registerUpdateListener?.(scheduleSave);

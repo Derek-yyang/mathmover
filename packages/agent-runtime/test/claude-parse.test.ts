@@ -1,7 +1,7 @@
 /**
  * Claude Code stream-json 解析回归。
  *
- * 夹具是 2026-10-09 抓的真实输出（scripts/diag-stream-calibrate.mjs）：
+ * 夹具是 2026-10-09 抓的真实输出：
  * 一次 ggb_get_state 调用 + 一句回复，覆盖 thinking/tool_use/tool_result/text
  * 与 stream_event 增量全形状。解析规则改了就重放这份样本防退化。
  */

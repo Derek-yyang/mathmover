@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasChannel, type Socket } from './channel';
 import { listenTools } from './tool-http';
+import { recentHistory, MAX_HISTORY_CHARS } from '../history';
 import type { ToolsLike } from '../../../packages/daemon/src/tools-http';
 
 const channels: CanvasChannel[] = [];
+it('keeps recent conversation within both wire limits, including JSON escapes', () => {
+  const messages = Array.from({ length: 105 }, (_, i) => ({ role: 'user', content: String(i) }));
+  expect(recentHistory(messages)).toEqual(messages.slice(-100));
+  expect(recentHistory([
+    { role: 'assistant', content: '\n'.repeat(MAX_HISTORY_CHARS / 2) },
+    { role: 'system', content: 'internal' },
+    messages[104],
+  ])).toEqual([messages[104]]);
+});
 afterEach(() => { channels.splice(0).forEach(channel => channel.dispose()); });
 function channel() {
   const sent: any[] = [];
@@ -16,6 +26,22 @@ function channel() {
   const value = new CanvasChannel(socket); channels.push(value); return { value, sent };
 }
 describe('online canvas transport', () => {
+  it('tracks the latest board for incremental edits and clears it after reset', async () => {
+    const { value, sent } = channel();
+    for (const [op, payload] of [
+      ['getState', { commands: ['A'] }],
+      ['apply', { state: { commands: ['A', 'B'] } }],
+      ['ping', true],
+      ['reset', true],
+    ] as const) {
+      const result = value.call(op);
+      value.receive({ type: 'canvas-result', id: sent.at(-1).id, payload });
+      await result;
+      if (op === 'getState') expect(value.snapshot?.commands).toEqual(['A']);
+      else if (op === 'reset') expect(value.snapshot).toBeNull();
+      else expect(value.snapshot?.commands).toEqual(['A', 'B']);
+    }
+  });
   it('isolates parallel canvases and matches responses by id', async () => {
     const a = channel(); const b = channel();
     const first = a.value.call('getState'); const second = b.value.call('getState');

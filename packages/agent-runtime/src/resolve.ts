@@ -204,6 +204,9 @@ const OPENCODE_WRAPPER_PACKAGE = 'opencode-ai';
 
 function opencodeBundledTarget(): SpawnTarget | null {
   let dir = process.cwd();
+  // 前端独立安装依赖。从仓库根目录启动时，向上查找无法命中它的 node_modules。
+  const frontend = path.join(dir, 'math-mover-next');
+  if (fs.existsSync(path.join(frontend, 'package.json'))) dir = frontend;
   for (let depth = 0; depth < 5; depth++) {
     const modules = path.join(dir, 'node_modules');
     let entries: string[];

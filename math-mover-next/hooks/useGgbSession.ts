@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback, type RefObject } from 'react';
-import { GeoGebraApi, AuditResult } from '@/components/dashboard/types';
+import { type GeoGebraApi, type AuditResult } from '@/components/dashboard/types';
 // 体检算法唯一真源在 ggb-core。只走 /probe 子路径，不从整包引（见 types.ts 顶部说明）。
 import { auditConstruction } from '@mathmover/ggb-core/probe';
+import { commandAcceptsFalse, commandMustNotRetry, reconcileCommandResults } from '@mathmover/ggb-core/execution';
+import type { CommandExecutionResult } from '@mathmover/ggb-core/types';
 import { animateViewToCenter, readViewBounds } from '@/lib/ggb-view-transition';
 import { resetStandard3DView } from '@/lib/ggb-view-reset';
 import { createCoursewareHTML } from '@/lib/ggb-html-export';
@@ -81,12 +83,12 @@ export function useGgbSession(options: UseGgbSessionOptions = {}) {
       // 外部传一个模式进来会与稿子打架——实测没人传过，别留这个会误导的旋钮。
       commands: string[],
       opts: { incremental?: boolean } = {}
-    ): Promise<AuditResult | null> => {
+    ): Promise<CommandExecutionResult | null> => {
       return new Promise((resolve) => {
         // 所有出口都必须落定——否则调用方会永久挂起（本函数有多个
         // 「会话已切换就 return」的早退路径，历史上它们不 resolve）。
         let settled = false;
-        const done = (value: AuditResult | null) => {
+        const done = (value: CommandExecutionResult | null) => {
           if (settled) return;
           settled = true;
           resolve(value);
@@ -150,8 +152,6 @@ export function useGgbSession(options: UseGgbSessionOptions = {}) {
          * 朝向翻到镜像、PNG 125k——画面上就是「放得太大、贴到图形上」（用户 2026-10-19 报的）。
          * `CenterView` 是绝对命令（重跑落在同一个中心）故不在此列，属性类同理。
          */
-        const NON_IDEMPOTENT_CMD = /^\s*(ZoomIn|ZoomOut|SetViewDirection)\s*\(/i;
-
         /**
          * 画布**当前显示**的是不是 3D。视图设置该不该跑要看它，不能只看 `opts.incremental`：
          *
@@ -314,22 +314,31 @@ export function useGgbSession(options: UseGgbSessionOptions = {}) {
             } catch {}
           }
 
+          const objectNames = (): string[] | null => {
+            try {
+              return ggbApplet.getAllObjectNames?.() ?? [];
+            } catch {
+              return null;
+            }
+          };
           const execList = (list: string[]) => {
+            const applied: string[] = [];
             const failed: string[] = [];
             list.forEach((cmd) => {
               try {
                 const clean = cmd.replace(/\\"/g, '"');
                 const ok = ggbApplet.evalCommand(clean);
-                if (ok === false) failed.push(cmd);
-              } catch (e) {
+                if (ok === false && !commandAcceptsFalse(cmd, objectNames())) failed.push(cmd);
+                else applied.push(cmd);
+              } catch {
                 failed.push(cmd);
               }
             });
-            return failed;
+            return { applied, failed };
           };
 
           // 第一遍创建/更新
-          const failed = execList(commandsToRun);
+          const firstPass = execList(commandsToRun);
 
           // 3D 视域体检：这轮跑完落在没人会要的区间就记一条（带 scale、有没有取景、
           // 有没有回标准）——"白"这件事在客户端看不见，只能靠落盘证据查。
@@ -342,12 +351,26 @@ export function useGgbSession(options: UseGgbSessionOptions = {}) {
 
           // 第二遍补漏/属性 —— 但**不重跑非幂等的视图命令**（见 NON_IDEMPOTENT_CMD：
           // 它们成功时也返回 false，重跑会把取景再乘一遍、把朝向翻到镜像）。
-          const retryable = failed.filter((cmd) => !NON_IDEMPOTENT_CMD.test(cmd));
+          const retryable = firstPass.failed.filter((cmd) => !commandMustNotRetry(cmd));
+          const finish = (failedAfterRetry: string[]) => {
+            setTimeout(() => {
+              if (execSessionRef.current !== session) { done(null); return; }
+              const audit = auditConstruction(ggbApplet, mergedCommands);
+              options.onAuditCompleted?.(audit);
+              done({ ...reconcileCommandResults(commandsToRun, failedAfterRetry, audit), audit });
+            }, 500);
+          };
           if (retryable.length > 0) {
             setTimeout(() => {
               if (execSessionRef.current !== session) { done(null); return; }
-              execList(retryable);
+              const retry = execList(retryable);
+              finish([
+                ...firstPass.failed.filter((cmd) => !retryable.includes(cmd)),
+                ...retry.failed,
+              ]);
             }, 300);
+          } else {
+            finish(firstPass.failed);
           }
 
           // 2D 坐标自适应中心与视野 (仅全量初始构建时执行)
@@ -391,16 +414,6 @@ export function useGgbSession(options: UseGgbSessionOptions = {}) {
             ? [...lastExecutedCommands, ...commandsToRun]
             : commandsToRun;
           setLastExecutedCommands(mergedCommands);
-
-          // 延迟体检
-          setTimeout(() => {
-            if (execSessionRef.current !== session) { done(null); return; }
-            const audit = auditConstruction(ggbApplet, mergedCommands);
-            if (options.onAuditCompleted) {
-              options.onAuditCompleted(audit);
-            }
-            done(audit);
-          }, 500);
         });
       });
     },

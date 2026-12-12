@@ -28,7 +28,7 @@ interface WorkspaceScreenProps {
   onRetake: () => void;
   onModify: () => void;
   onShare: () => void;
-  onCancel: () => void;
+  onCancel?: () => void;
   onUndo: () => void;
   onReset: () => void;
   onOpenSettings: () => void;
@@ -133,14 +133,14 @@ export const WorkspaceScreen = forwardRef<WorkspaceScreenHandle, WorkspaceScreen
           <div className="flex max-w-full items-center gap-2 rounded-full bg-foreground/92 py-1.5 pl-4 pr-1.5 text-xs font-medium text-background shadow-float">
             <Loader2 className="size-3.5 shrink-0 animate-spin" />
             <span className="truncate">{progress}</span>
-            <button
+            {onCancel && <button
               type="button"
               onClick={onCancel}
               aria-label="取消生成"
               className="ml-0.5 shrink-0 rounded-full bg-background/10 px-2.5 py-1 text-[11px] font-semibold text-background/85 transition active:bg-background/20"
             >
               取消
-            </button>
+            </button>}
           </div>
         </div>
       )}
@@ -151,6 +151,7 @@ export const WorkspaceScreen = forwardRef<WorkspaceScreenHandle, WorkspaceScreen
           size="icon-lg"
           className="rounded-full"
           onClick={onRetake}
+          disabled={busy}
           aria-label="重新拍"
         >
           <Camera className="size-5" />

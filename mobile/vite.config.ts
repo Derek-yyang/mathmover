@@ -3,60 +3,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig } from 'vite';
+import runtime from '../math-mover-next/geogebra-runtime.json';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const nextRoot = path.resolve(root, '../math-mover-next').replace(/\\/g, '/');
 
-const MIME: Record<string, string> = {
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.wasm': 'application/wasm',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.html': 'text/html',
-  '.txt': 'text/plain',
-  '.xml': 'application/xml',
-};
-
-/** 开发模式下把 /vendor 映射到 www/vendor，避免复制 117MB 的 GeoGebra 资源。 */
-function ggbVendor(): Plugin {
-  return {
-    name: 'ggb-vendor',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const pathname = decodeURIComponent((req.url ?? '').split('?')[0]);
-        if (!pathname.startsWith('/vendor/')) return next();
-        const filePath = path.join(root, 'www', pathname);
-        if (!filePath.startsWith(path.join(root, 'www', 'vendor'))) {
-          res.statusCode = 403;
-          res.end();
-          return;
-        }
-        fs.createReadStream(filePath)
-          .on('open', () => {
-            res.setHeader('Content-Type', MIME[path.extname(filePath)] ?? 'application/octet-stream');
-          })
-          .on('error', () => {
-            res.statusCode = 404;
-            res.end();
-          })
-          .pipe(res);
-      });
-    },
-  };
-}
-
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ggbVendor()],
+  publicDir: path.join(nextRoot, 'public'),
+  plugins: [react(), tailwindcss(), {
+    name: 'ggb-vendor',
+    apply: 'build',
+    async writeBundle({ dir }) {
+      if (!dir) throw new Error('缺少移动端构建目录');
+      const vendor = path.join('vendor', 'geogebra', runtime.version);
+      await fs.promises.cp(path.join(nextRoot, 'public', vendor), path.join(dir, vendor), { recursive: true });
+    },
+  }],
   resolve: {
     // ggb-canvas/ggb-bridge 仍然复用桌面的 GeoGebra 运行库与桥接层。
     alias: [
@@ -66,7 +29,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'www',
-    // www/vendor 下是 117MB 的本地 GeoGebra 资源，不能被清空。
+    // 仅复制当前版本，跳过官网题图和运行库备份。
+    copyPublicDir: false,
     emptyOutDir: false,
     target: 'es2022',
     chunkSizeWarningLimit: 2500,

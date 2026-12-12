@@ -28,14 +28,6 @@ interface GeoGebraBoardProps {
   [key: string]: any;
 }
 
-declare global {
-  interface Window {
-    GGBApplet: any;
-    ggbApplet: any;
-    __GGB_LOAD_PROMISE__?: Promise<void>;
-  }
-}
-
 export default function GeoGebraBoard({ id, ggbBase64, onAppletReady, showResetIcon = true, active = true, fixedView = false }: GeoGebraBoardProps) {
   const instanceId = useId();
   const appletId = id || `ggb-${instanceId.replace(/[^a-zA-Z0-9_-]/g, '')}`;

@@ -6,7 +6,7 @@ interface SettingsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initial: SettingsValue;
-  onSave: (next: SettingsValue) => void;
+  onSave: (next: SettingsValue) => Promise<void>;
   onTest: (next: SettingsValue) => Promise<void>;
 }
 

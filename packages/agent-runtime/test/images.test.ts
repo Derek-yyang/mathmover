@@ -1,6 +1,6 @@
 /**
  * 图片输入通道 —— 校验、claude stdin JSONL 形状、codex -i 布局、prompt-path 说明。
- * 真实形状校准见 scripts/diag-image-input.mjs（2026-10-10 用 case1.png 实测）。
+ * 真实形状于 2026-10-10 用 case1.png 实测校准。
  */
 
 import { describe, expect, it } from 'vitest';

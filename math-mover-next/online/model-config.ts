@@ -1,11 +1,8 @@
-export const ONLINE_API_FORMATS = [
-  { id: 'openai-chat', label: 'OpenAI Chat Completions' },
-  { id: 'openai-responses', label: 'OpenAI Responses' },
-  { id: 'anthropic', label: 'Anthropic Messages' },
-  { id: 'gemini', label: 'Gemini Native' },
-] as const;
+import { API_FORMATS, DEFAULT_API_FORMAT, isApiFormat, type ApiFormat } from '@mathmover/agent-runtime/api-format';
 
-export type OnlineApiFormat = typeof ONLINE_API_FORMATS[number]['id'];
+/** The hosted UI exposes the same format catalog as desktop; security rules stay host-specific below. */
+export const ONLINE_API_FORMATS = API_FORMATS;
+export type OnlineApiFormat = ApiFormat;
 
 export interface OnlineModelConfig {
   baseUrl: string;
@@ -22,14 +19,13 @@ export type OnlineReasoningEffort = typeof ONLINE_REASONING_EFFORTS[number]['id'
 
 /** The hosted experience has one stable mode; ignore any stale or hand-crafted client override. */
 export function normalizeOnlineReasoningEffort(_value?: unknown): OnlineReasoningEffort {
-  return 'low';
+  void _value;
+  return ONLINE_REASONING_EFFORTS[0].id;
 }
 
-const FORMATS = new Set<OnlineApiFormat>(ONLINE_API_FORMATS.map(format => format.id));
-
 function formatFrom(value: unknown): OnlineApiFormat {
-  if (value === undefined || value === '') return 'openai-chat';
-  if (typeof value === 'string' && FORMATS.has(value as OnlineApiFormat)) return value as OnlineApiFormat;
+  if (value === undefined || value === '') return DEFAULT_API_FORMAT;
+  if (isApiFormat(value)) return value;
   throw new Error('不支持该 API 格式。');
 }
 
@@ -49,6 +45,7 @@ function privateHostname(hostname: string): boolean {
       (a === 192 && b === 168) ||
       (a === 198 && (b === 18 || b === 19));
   }
+  if (!host.includes(':')) return false;
   return host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') ||
     host.startsWith('fe8') || host.startsWith('fe9') || host.startsWith('fea') || host.startsWith('feb');
 }

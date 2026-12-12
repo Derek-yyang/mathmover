@@ -4,7 +4,9 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
+    "predev": "node ../math-mover-next/scripts/geogebra-runtime.mjs install",
     "dev": "vite",
+    "prebuild:web": "node ../math-mover-next/scripts/geogebra-runtime.mjs install",
     "build:web": "node -e \"require('node:fs').rmSync('www/assets', { recursive: true, force: true })\" && vite build",
     "sync": "npm run build:web && cap sync android",
     "android:debug": "npm run sync && cd android && gradlew assembleDebug --no-daemon --init-script mirrors.init.gradle"
@@ -21,6 +23,7 @@
     "@capacitor/filesystem": "7.1.9",
     "@capacitor/share": "7.0.4",
     "@capacitor/status-bar": "7.0.6",
+    "@mathmover/ggb-core": "file:../packages/ggb-core",
     "@radix-ui/react-dialog": "^1.3.1",
     "@radix-ui/react-slot": "^1.5.0",
     "ai": "7.0.176",

@@ -7,6 +7,10 @@
   "description": "MathMover 领域核心：共享类型、GGB 指令解析/目录/语义校验（零运行时依赖）",
   "exports": {
     ".": "./src/index.ts",
+    "./catalog": "./src/catalog.ts",
+    "./construction-policy": "./src/construction-policy.ts",
+    "./execution": "./src/execution.ts",
+    "./semantic": "./src/semantic.ts",
     "./types": "./src/types.ts",
     "./probe": "./src/probe.ts"
   },

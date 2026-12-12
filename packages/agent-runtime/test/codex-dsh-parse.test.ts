@@ -1,7 +1,7 @@
 /**
  * Codex / dsh 解析回归（真实输出样本重放）。
  *
- * 夹具来自 scripts/diag-stream-calibrate.mjs <runtime> 的真实抓样：
+ * 夹具来自真实 CLI 抓样：
  * - codex-stream-sample.jsonl：一次 ggb_get_state 调用 + 两句 agent_message（JSONL）
  * - dsh-stdio-sample.jsonl：stdio 协议一轮回路（ready/session/text/usage/result）
  *   2026-10-12 抓自 `dsh --profile mathmover --stdio`；旧的 one-shot 纯文本样本

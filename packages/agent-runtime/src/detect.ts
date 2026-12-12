@@ -33,7 +33,7 @@ export interface DetectedRuntime {
  * 认不出措辞时不妄断：unknown 只是"没提示"，不影响 usable。
  */
 export function classifyAuth(
-  exitCode: number | null,
+  _exitCode: number | null,
   output: string,
 ): { status: 'ok' | 'missing' | 'unknown'; message?: string } {
   const text = output.trim();

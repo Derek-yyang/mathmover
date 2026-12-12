@@ -4,7 +4,8 @@ import { StreamHttp } from 'capacitor-stream-http';
 type PendingStream = {
   controller: ReadableStreamDefaultController<Uint8Array>;
   resolveResponse: (head: { status: number; headers: Record<string, string> }) => void;
-  rejectResponse: (error: Error) => void;
+  rejectResponse: (error: unknown) => void;
+  cleanup: () => void;
 };
 
 const encoder = new TextEncoder();
@@ -29,7 +30,7 @@ function ensureListeners() {
       if (!entry) return;
       entry.controller.close();
       entry.resolveResponse({ status: 200, headers: {} });
-      pending.delete(event.id);
+      entry.cleanup();
     }),
     StreamHttp.addListener('error', event => {
       const entry = pending.get(event.id);
@@ -37,7 +38,7 @@ function ensureListeners() {
       const error = new Error(event.error ?? 'native stream error');
       entry.controller.error(error);
       entry.rejectResponse(error);
-      pending.delete(event.id);
+      entry.cleanup();
     }),
   ]).then(() => undefined);
   return listenersReady;
@@ -51,8 +52,10 @@ function ensureListeners() {
 export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   if (!Capacitor.isNativePlatform()) return fetch(input, init);
 
+  const request = new Request(input, init);
+  const { signal } = request;
+  signal.throwIfAborted();
   await ensureListeners();
-  const request = input instanceof Request ? input : new Request(input, init);
   const headers = Object.fromEntries(request.headers.entries());
   const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.text();
 
@@ -64,24 +67,36 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
     rejectResponse = reject;
   });
 
-  let streamId: string | undefined;
+  signal.throwIfAborted();
+  const { id } = await StreamHttp.startStream({ url: request.url, method: request.method, headers, body });
+  const cleanup = () => {
+    pending.delete(id);
+    signal.removeEventListener('abort', abort);
+  };
+  const cancel = () => {
+    if (!pending.has(id)) return;
+    cleanup();
+    void StreamHttp.cancelStream({ id }).catch(error => console.warn('[stream] cancel failed', error));
+  };
+  const abort = () => {
+    cancel();
+    controller.error(signal.reason);
+    rejectResponse(signal.reason);
+  };
   const stream = new ReadableStream<Uint8Array>({
     start(value) { controller = value; },
-    cancel() { if (streamId) void StreamHttp.cancelStream({ id: streamId }); },
+    cancel,
   });
+  pending.set(id, { controller, resolveResponse, rejectResponse, cleanup });
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
 
   try {
-    const started = await StreamHttp.startStream({
-      url: request.url,
-      method: request.method,
-      headers,
-      body,
-    });
-    streamId = started.id;
-    pending.set(streamId, { controller, resolveResponse, rejectResponse });
-
     const responseHead = await head;
-    return new Response(stream, {
+    signal.throwIfAborted();
+    const noBody = request.method === 'HEAD' || [204, 205, 304].includes(responseHead.status);
+    if (noBody) cancel();
+    return new Response(noBody ? null : stream, {
       status: responseHead.status,
       headers: {
         'content-type': 'text/event-stream',
@@ -89,7 +104,7 @@ export async function nativeFetch(input: RequestInfo | URL, init?: RequestInit):
       },
     });
   } catch (error) {
-    pending.delete(streamId ?? '');
+    cancel();
     controller.error(error);
     throw error;
   }

@@ -1,5 +1,13 @@
 import runtime from '../geogebra-runtime.json';
 
+declare global {
+  interface Window {
+    GGBApplet: any;
+    ggbApplet: any;
+    __GGB_LOAD_PROMISE__?: Promise<void>;
+  }
+}
+
 const base = `/vendor/geogebra/${runtime.version}/`;
 export const GGB_SCRIPT = `${base}deployggb.js`;
 // 官方 ZIP 的内部目录仍叫 5.0；它与实际引擎版本不是一回事。

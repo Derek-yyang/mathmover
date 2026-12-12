@@ -14,9 +14,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectLedger } from '../packages/ggb-core/src/catalog.ts';
+import { loadCatalog } from '../packages/ggb-core/src/catalog-loader.ts';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const payload = JSON.parse(readFileSync(0, 'utf8'));
 const lines = Array.isArray(payload.lines) ? payload.lines : [];
-const result = inspectLedger(lines, undefined, rootDir, payload.mode ?? '2D');
+const result = inspectLedger(lines, loadCatalog(rootDir), payload.mode ?? '2D');
 process.stdout.write(JSON.stringify(result));

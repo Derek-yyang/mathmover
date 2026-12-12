@@ -336,10 +336,14 @@ async function execute(
     // 都整批拒绝并如实报错——不悄悄丢图。
     const imageBlocks: ContentBlock[] = [];
     if (request.images?.length) {
-      const uploads: EncodedImageAttachment[] = request.images.map((im) =>
-        im.name ? { mediaType: im.mediaType, data: im.data, name: im.name } : { mediaType: im.mediaType, data: im.data });
       let refs;
       try {
+        const uploads = request.images.map(({ mediaType, data, name }): EncodedImageAttachment => {
+          if (mediaType !== 'image/png' && mediaType !== 'image/jpeg' && mediaType !== 'image/webp' && mediaType !== 'image/gif') {
+            throw new Error('不支持的图片格式');
+          }
+          return name ? { mediaType, data, name } : { mediaType, data };
+        });
         refs = await admitEncodedImages(ctx.attachments, uploads);
       } catch (error) {
         writeFrame(output, {

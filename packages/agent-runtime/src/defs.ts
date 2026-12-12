@@ -7,7 +7,7 @@
  * 换 CLI = 加一个定义文件 + 注册一行；**只有遇到全新输出格式才需要写解析器**。
  *
  * ⚠ Claude Code 的 stream-json 事件形状已于 2026-10-09 用真实输出校准
- *   （样本：tests/fixtures/claude-stream-sample.jsonl，抓样脚本 scripts/diag-stream-calibrate.mjs）。
+ *   （样本：tests/fixtures/claude-stream-sample.jsonl）。
  *   结论：assistant/user 事件按 content 块拆分单发（thinking / tool_use / text 各一条），
  *   但一行多块的多版本兼容仍按数组返回。增量在 stream_event.content_block_delta。
  * ⚠ Codex 的事件形状同日校准（样本 tests/fixtures/codex-stream-sample.jsonl）。
@@ -514,7 +514,7 @@ export const claudeCode: RuntimeDefinition = {
     return result;
   },
   fallbackModels: CLAUDE_FALLBACK_MODELS,
-  buildArgs({ prompt, mcpConfigPath, sessionId, resumeSessionId, extraArgs = [], model, reasoningEffort }) {
+  buildArgs({ mcpConfigPath, sessionId, resumeSessionId, extraArgs = [], model, reasoningEffort }) {
     // prompt 不进 argv：经 stdin 传 JSONL（input-format 必须与 output-format 配对）。
     // --allowedTools=mcp__mathmover__* 让自家 MCP 工具免权限分类直通：
     // auto 模式下每次工具调用要过 LLM 安全分类器，分类器抖动会拒工具（实测踩过），
@@ -704,7 +704,7 @@ function codexMcpArgs(mcpConfigPath: string): string[] {
  *     -c sandbox_mode="read-only" -c mcp_servers.* ... <prompt>
  *   多轮：codex exec resume <thread_id> <prompt>（thread_id 来自 thread.started 事件）
  *
- * 权限收敛的实测结论（矩阵见 scripts/diag-codex-approval.mjs）：
+ * 权限收敛的实测结论：
  * - MCP 工具默认要审批；approval_policy="never"（exec 默认）直接拒
  * - 唯一正解：per-server 的 `default_tools_approval_mode="approve"`（配置键，
  *   exec/resume 通用）。`mcp_tool_approval` / `trusted` / `tool_approval` 都不是真键；
@@ -844,7 +844,7 @@ export const codex: RuntimeDefinition = {
   // 兜底只剩「默认」：2026-10-12 实测本机 codex /model 只有目录里那一个模型，
   // 硬编码假名（gpt-5.6-luna 等）纯误导。兜不出就如实给默认项。
   fallbackModels: [DEFAULT_MODEL_OPTION],
-  buildArgs({ prompt, mcpConfigPath, resumeSessionId, imagePaths = [], extraArgs = [], model, reasoningEffort }) {
+  buildArgs({ mcpConfigPath, resumeSessionId, imagePaths = [], extraArgs = [], model, reasoningEffort }) {
     // prompt 不进 argv：`-` 位置参数表示读 stdin（exec 与 exec resume 同语义）。
     // 布局要点（实测踩坑）：`-i` 是变长旗标，图片后必须 `--` 终结否则吞 prompt；
     // 而 `--` 之后全是位置参数——所以旗标必须排在 `--` 前面，prompt 哨兵放最末。

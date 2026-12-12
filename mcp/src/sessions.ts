@@ -8,6 +8,7 @@ import { GgbTools, DEFAULT_TOOLS_CONFIG } from '../../packages/daemon/src/tools.
 import { CanvasBridge } from './bridge.ts';
 
 export type SessionInfo = { id: string; title: string; createdAt: string; accessToken?: string };
+const SESSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 function createAccessToken() {
   return randomBytes(32).toString('hex');
@@ -73,7 +74,7 @@ export class SessionStore {
   open(id?: string, title = '未命名课件'): Promise<CanvasSession> {
     return this.exclusive(async () => {
       const key = id ?? randomUUID();
-      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key)) throw new Error('无效的画板会话 ID');
+      if (!SESSION_ID.test(key)) throw new Error('无效的画板会话 ID');
       const existing = this.loaded.get(key);
       if (existing) return existing;
       return await this.load(key, id !== undefined, title);
@@ -113,7 +114,7 @@ export class SessionStore {
   }
 
   private loadExisting(id: string) {
-    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) throw new Error('无效的画板会话 ID');
+    if (!SESSION_ID.test(id)) throw new Error('无效的画板会话 ID');
     return this.load(id, true, '');
   }
 
@@ -150,11 +151,13 @@ export class SessionStore {
     const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
     const result: SessionInfo[] = [];
     for (const entry of entries) {
-      if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/.test(entry.name)) continue;
+      if (!entry.isDirectory() || !SESSION_ID.test(entry.name)) continue;
       try {
         const info = JSON.parse(await fs.readFile(path.join(root, entry.name, 'session.json'), 'utf8'));
         if (info.id === entry.name && typeof info.title === 'string') {
-          result.push({ id: info.id, title: info.title, createdAt: info.createdAt });
+          // A missing timestamp must not break sorting for the entire library.
+          const createdAt = typeof info.createdAt === 'string' ? info.createdAt : '';
+          result.push({ id: info.id, title: info.title, createdAt });
         }
       } catch { /* Ignore incomplete directories, never delete user work. */ }
     }

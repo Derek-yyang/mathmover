@@ -11,6 +11,7 @@ import { nativeFetch } from './native-fetch';
 import { loadApiKey, saveApiKey } from './lib/secure-key';
 import {
   readProtocol,
+  newId,
   readWorks,
   upsertWork,
   updateWorkTitle,
@@ -115,7 +116,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
-  const [works, setWorks] = useState<WorkItem[]>(() => readWorks());
+  const [works, setWorks] = useState<WorkItem[]>([]);
+  const [worksLoaded, setWorksLoaded] = useState(false);
   const [keyLoaded, setKeyLoaded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newWorkOpen, setNewWorkOpen] = useState(false);
@@ -143,6 +145,20 @@ export default function App() {
   const exitPressedAtRef = useRef(0);
 
   const providerReady = Boolean(settings.apiKey);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readWorks().then(items => {
+      if (!cancelled) setWorks(items);
+    }).catch(error => {
+      if (!cancelled) toast.error(errorText(error));
+    }).finally(() => {
+      if (!cancelled) setWorksLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -217,7 +233,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadApiKey().then(key => {
+    void loadApiKey(settings.baseURL).then(key => {
       if (cancelled) return;
       setSettings(current => (current.apiKey ? current : { ...current, apiKey: key }));
       setKeyLoaded(true);
@@ -225,15 +241,15 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [settings.baseURL]);
 
   useEffect(() => {
-    if (!keyLoaded || promptedRef.current) return;
+    if (!keyLoaded || !worksLoaded || promptedRef.current) return;
     if (!providerReady && works.length === 0) {
       promptedRef.current = true;
       setTab('settings');
     }
-  }, [keyLoaded, providerReady, works.length]);
+  }, [keyLoaded, worksLoaded, providerReady, works.length]);
 
   function currentConfig(): AgentConfig | null {
     const baseURL = settings.baseURL.trim().replace(/\/+$/, '');
@@ -324,13 +340,16 @@ export default function App() {
         handleEvent,
         controller.signal,
       );
+      controller.signal.throwIfAborted();
       const current = await ggb.getState();
       const commands = (current.commands ?? []) as string[];
+      if (!commands.length) throw new Error('本次没有生成可保存的图形');
       const thumbnail = current.png ? await makeThumbnail(current.png) : undefined;
+      controller.signal.throwIfAborted();
       const updatedAt = Date.now();
       const existing =
         mode === 'modify' && currentWorkIdRef.current
-          ? readWorks().find(item => item.id === currentWorkIdRef.current)
+          ? (await readWorks()).find(item => item.id === currentWorkIdRef.current)
           : undefined;
       const work: WorkItem = existing
         ? {
@@ -340,14 +359,14 @@ export default function App() {
             thumbnail: thumbnail ?? existing.thumbnail,
           }
         : {
-            id: crypto.randomUUID(),
+            id: newId(),
             title: workTitle(text, imageDataUrl, updatedAt),
             commands,
             updatedAt,
             thumbnail,
           };
+      setWorks(await upsertWork(work));
       currentWorkIdRef.current = work.id;
-      setWorks(upsertWork(work));
       if (mode === 'modify' && existing && beforeCommands !== null) {
         undoRef.current = {
           kind: 'modify',
@@ -361,7 +380,7 @@ export default function App() {
       setCanUndo(true);
       toast.success(mode === 'modify' ? '修改完成' : '图形已生成');
     } catch (error) {
-      if (isAbort(error)) toast('已取消');
+      if (controller.signal.aborted || isAbort(error)) toast('已取消');
       else toast.error(errorText(error));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -411,10 +430,12 @@ export default function App() {
   }
 
   async function restoreWork(work: WorkItem) {
+    if (busy) return;
     if (!work.commands.length) {
       toast('没有保存的图形');
       return;
     }
+    setBusy(true);
     currentWorkIdRef.current = work.id;
     undoRef.current = null;
     setCanUndo(false);
@@ -427,8 +448,11 @@ export default function App() {
       await ggb.apply(work.commands, false);
       toast.success('已打开课件');
     } catch (error) {
+      currentWorkIdRef.current = null;
+      setScreen('main');
       toast.error(errorText(error));
     } finally {
+      setBusy(false);
       setProgress(null);
     }
   }
@@ -446,17 +470,17 @@ export default function App() {
     try {
       if (snapshot.kind === 'build') {
         await ggb.apply([], false);
-        setWorks(removeWorkFromStore(snapshot.workId));
+        setWorks(await removeWorkFromStore(snapshot.workId));
         if (currentWorkIdRef.current === snapshot.workId) currentWorkIdRef.current = null;
         setPhoto(null);
         setScreen('main');
         toast.success('已撤销本次生成');
       } else {
         await ggb.apply(snapshot.commands, false);
-        const existing = readWorks().find(item => item.id === snapshot.workId);
+        const existing = (await readWorks()).find(item => item.id === snapshot.workId);
         if (existing) {
           setWorks(
-            upsertWork({
+            await upsertWork({
               ...existing,
               commands: snapshot.commands,
               updatedAt: Date.now(),
@@ -486,54 +510,75 @@ export default function App() {
     toast('画布已清空，课件已保留');
   }
 
-  function renameWork(work: WorkItem, title: string) {
-    setWorks(updateWorkTitle(work.id, title));
-    setManagedWork(null);
-    toast.success('已重命名');
+  async function renameWork(work: WorkItem, title: string) {
+    try {
+      setWorks(await updateWorkTitle(work.id, title));
+      setManagedWork(null);
+      toast.success('已重命名');
+    } catch (error) {
+      toast.error(errorText(error));
+    }
   }
 
-  function deleteWorkItem(work: WorkItem) {
-    setWorks(removeWorkFromStore(work.id));
-    if (currentWorkIdRef.current === work.id) currentWorkIdRef.current = null;
-    setManagedWork(null);
-    toast.success('已删除');
+  async function deleteWorkItem(work: WorkItem) {
+    try {
+      setWorks(await removeWorkFromStore(work.id));
+      if (currentWorkIdRef.current === work.id) currentWorkIdRef.current = null;
+      setManagedWork(null);
+      toast.success('已删除');
+    } catch (error) {
+      toast.error(errorText(error));
+    }
   }
 
   function cancelRun() {
-    if (!busy) return;
-    abortRef.current?.abort();
+    if (!abortRef.current) return;
+    abortRef.current.abort();
     setProgress('正在取消…');
   }
 
   function leaveWorkspace() {
+    if (busy && !abortRef.current) return;
     if (busy) cancelRun();
     setScreen('main');
   }
 
   function retake() {
-    if (busy) cancelRun();
+    if (busy) return;
     setPhoto(null);
     setScreen('main');
+    openCamera();
   }
 
-  function saveSettings(next: SettingsValue) {
-    const baseURL = next.baseURL.trim().replace(/\/+$/, '');
-    const model = next.model.trim();
-    const apiKey = next.apiKey.trim() || settings.apiKey;
-    setSettings({ protocol: next.protocol, baseURL, model, apiKey });
-    localStorage.setItem(STORAGE_PROTOCOL, next.protocol);
-    localStorage.setItem(STORAGE_BASE, baseURL);
-    localStorage.setItem(STORAGE_MODEL, model);
-    void saveApiKey(apiKey).catch(error => {
-      console.warn('[secure-key]', error);
-      toast.error('API Key 保存失败');
-    });
+  async function saveSettings(next: SettingsValue) {
+    const previousProtocol = localStorage.getItem(STORAGE_PROTOCOL);
+    const previousModel = localStorage.getItem(STORAGE_MODEL);
+    const previousBase = localStorage.getItem(STORAGE_BASE);
+    try {
+      localStorage.setItem(STORAGE_PROTOCOL, next.protocol);
+      localStorage.setItem(STORAGE_MODEL, next.model);
+      // Bind the existing key before changing the endpoint, including upgrades from legacy storage.
+      if (settings.apiKey && next.baseURL !== settings.baseURL) {
+        await saveApiKey(settings.apiKey, settings.baseURL);
+      }
+      localStorage.setItem(STORAGE_BASE, next.baseURL);
+      await saveApiKey(next.apiKey, next.baseURL);
+      setSettings(next);
+    } catch {
+      for (const [name, value] of [
+        [STORAGE_BASE, previousBase], [STORAGE_MODEL, previousModel], [STORAGE_PROTOCOL, previousProtocol],
+      ] as const) {
+        if (value === null) localStorage.removeItem(name);
+        else localStorage.setItem(name, value);
+      }
+      throw new Error('模型设置保存失败，请检查设备存储后重试');
+    }
   }
 
   async function testSettings(next: SettingsValue) {
     const baseURL = next.baseURL.trim().replace(/\/+$/, '');
     const model = next.model.trim();
-    const apiKey = next.apiKey.trim() || settings.apiKey;
+    const apiKey = next.apiKey.trim();
     if (!baseURL || !model) throw new Error('请填写 Base URL 和模型');
     if (!apiKey) throw new Error('请填写 API Key');
     await testProvider({ protocol: next.protocol, baseURL, apiKey, model }, nativeFetch);
@@ -598,7 +643,7 @@ export default function App() {
           setComposeMode('modify');
         }}
         onShare={() => void shareCurrent()}
-        onCancel={cancelRun}
+        onCancel={abortRef.current ? cancelRun : undefined}
         onUndo={() => void undoLast()}
         onReset={resetCanvas}
         onOpenSettings={() => setSettingsOpen(true)}

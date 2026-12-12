@@ -120,7 +120,6 @@ export class LocalCanvasService implements CanvasService {
     readonly store: SessionStore,
     readonly controlToken: string,
     private readonly publicDir: string,
-    private readonly onShutdown?: () => void,
   ) {}
 
   static async create(options: LocalCanvasServiceOptions): Promise<LocalCanvasService> {
@@ -133,7 +132,6 @@ export class LocalCanvasService implements CanvasService {
       store,
       options.controlToken ?? randomBytes(32).toString('hex'),
       path.join(distDir, 'public'),
-      options.onShutdown,
     );
     const control: CanvasControlHandlers = {
       open: args => service.open(args.session_id, args.title),

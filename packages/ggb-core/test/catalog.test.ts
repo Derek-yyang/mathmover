@@ -12,8 +12,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   arityMatches, callsIn, compatible, inferType, inspectLedger, inspectLine,
-  loadCatalog, splitArgs,
+  splitArgs,
 } from '../src/catalog.ts';
+import { loadCatalog } from '../src/catalog-loader.ts';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -182,7 +183,7 @@ describe('整份清单', () => {
   });
 
   it('MODE: 3D 之后 3D 命令不再报视图错', () => {
-    expect(inspectLedger(['Sphere((0,0,0), 1)'], cat, REPO_ROOT).problems).toHaveLength(1);
-    expect(inspectLedger(['MODE: 3D', 'Sphere((0,0,0), 1)'], cat, REPO_ROOT).problems).toEqual([]);
+    expect(inspectLedger(['Sphere((0,0,0), 1)'], cat).problems).toHaveLength(1);
+    expect(inspectLedger(['MODE: 3D', 'Sphere((0,0,0), 1)'], cat).problems).toEqual([]);
   });
 });

@@ -22,10 +22,10 @@ import { SettingsSections, SettingsProviderTabs, type SettingsSection, type Sett
 import { SettingsButton } from './settings/SettingsControls';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './assistant-ui/ui/dialog';
 import { desktopBridge } from '@/lib/desktop-bridge';
-import { version as buildVersion } from '../../desktop/package.json';
+import desktopPackage from '../../desktop/package.json';
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
-  const [version, setVersion] = useState(buildVersion);
+  const [version, setVersion] = useState(desktopPackage.version);
   useEffect(() => {
     let active = true;
     desktopBridge()?.getVersion?.().then(value => {

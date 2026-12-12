@@ -350,9 +350,10 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
         },
         // 执行委托给 useGgbSession，避免两条执行路径导致状态不同步
         applyCommands: async ({ commands, incremental, ledger }) => {
-          await executeCommandsRef.current(commands, { incremental: incremental === true });
+          const result = await executeCommandsRef.current(commands, { incremental: incremental === true });
+          if (!result) throw new Error('画板执行被中断，请读取状态后重试');
           ledgerRef.current = ledger ?? commands;
-          return { applied: commands, failedFirstPass: [] };
+          return result;
         },
         wsUrl,
       });

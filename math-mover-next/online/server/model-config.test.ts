@@ -11,6 +11,8 @@ const valid = {
 describe('online model config', () => {
   it('accepts a public HTTPS provider', () => {
     expect(normalizeOnlineModelConfig(valid)).toEqual(valid);
+    const baseUrl = 'https://fc.example.com/v1';
+    expect(normalizeOnlineModelConfig({ ...valid, baseUrl }).baseUrl).toBe(baseUrl);
   });
 
   it.each([

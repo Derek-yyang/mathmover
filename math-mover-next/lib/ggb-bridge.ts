@@ -15,9 +15,11 @@
 import type { GeoGebraApi } from '@/components/dashboard/types';
 import { connectGgbDaemon, type GgbConnectionStatus } from './ggb-connection';
 import { noteRenderTrouble } from './render-trouble';
+import { auditConstruction } from '@mathmover/ggb-core/probe';
+import { commandAcceptsFalse, commandMustNotRetry, reconcileCommandResults } from '@mathmover/ggb-core/execution';
 // 页面侧与 daemon 共用同一份原始状态契约。只走 /types 子路径，不从整包引
 // （barrel 会把 sop/whitelist 连同 node:fs 拖进浏览器产物）。
-import type { RawState, RawApplyResult } from '@mathmover/ggb-core/types';
+import type { AuditResult, CommandExecutionResult, RawState, RawApplyResult } from '@mathmover/ggb-core/types';
 
 /** 页面持有的账本：真源。派生视图由 daemon 现场重算。 */
 
@@ -202,10 +204,7 @@ export function attachGgbBridge(
   opts: {
     getLedger: () => string[];
     onLedgerChange?: (commands: string[]) => void;
-    applyCommands?: (payload: { commands: string[]; incremental?: boolean; ledger?: string[] }) => Promise<{
-      applied: string[];
-      failedFirstPass: string[];
-    }>;
+    applyCommands?: (payload: { commands: string[]; incremental?: boolean; ledger?: string[] }) => Promise<CommandExecutionResult>;
     wsUrl?: string;
     windowId?: string;
     onConnectionChange?: (status: GgbConnectionStatus) => void;
@@ -230,12 +229,14 @@ export function attachGgbBridge(
       const t0 = performance.now();
       let applied: string[] = [];
       let failedFirstPass: string[] = [];
+      let audit: AuditResult;
 
       if (opts.applyCommands) {
         // 委托给宿主既有的执行路径（保持业务状态单一来源）
         const r = await opts.applyCommands({ commands, incremental, ledger });
         applied = r.applied;
         failedFirstPass = r.failedFirstPass;
+        audit = r.audit;
       } else {
         // 桥自带的最小实现（无宿主时兜底）
         // 增量模式**不清屏**——新对象直接叠在现有图上，这是「一点点长出来」的关键
@@ -248,39 +249,45 @@ export function attachGgbBridge(
           } catch {}
         }
 
-        /**
-         * ⚠「假失败」陷阱（2026-10-09 实测）：
-         * `evalCommand('SetColor(f, "#FF0000")')` **返回 false，但颜色真的设上了**。
-         * 属性类指令（Set* / Show*）成功时也返回 false——与定义行的语义相反。
-         * 若拿返回值当成败判据，会把颜色/线宽/标签当成失败剔掉。
-         * 属性行只以「是否抛异常」判失败。（case-01「假成功」的镜像。）
-         */
-        const isPropertyLine = (line: string) =>
-          /^\s*(?:Set\w+|Show\w+|SetColor|SetFilling|SetLineThickness|SetPointStyle|SetCaption|SetVisible|SetTrace|SetTooltip)\s*\(/.test(line);
-
-        for (const raw of commands) {
+        const executable = commands.filter((raw) => {
           const line = raw.trim();
-          if (!line || line.startsWith('//') || line.startsWith('MODE:')) continue;
+          return line && !line.startsWith('//') && !line.startsWith('MODE:');
+        });
+        const objectNames = (): string[] | null => {
+          try {
+            return api.getAllObjectNames?.() ?? [];
+          } catch {
+            return null;
+          }
+        };
+        const failedAfterRetry: string[] = [];
+
+        // 属性与取景命令成功时也可能返回 false；共享判据会核对属性目标是否存在。
+        for (const raw of executable) {
+          const line = raw.trim();
           const clean = line.replace(/\\"/g, '"');
           try {
             const ok = api.evalCommand(clean);
-            if (ok === false && !isPropertyLine(line)) failedFirstPass.push(line);
-            else applied.push(line);
+            if (ok === false && !commandAcceptsFalse(line, objectNames())) failedAfterRetry.push(raw);
           } catch {
-            failedFirstPass.push(line);
+            failedAfterRetry.push(raw);
           }
         }
 
-        if (failedFirstPass.length > 0) {
+        if (failedAfterRetry.length > 0) {
           await new Promise((r) => setTimeout(r, 300));
-          for (const line of [...failedFirstPass]) {
+          const retryable = failedAfterRetry.filter((line) => !commandMustNotRetry(line));
+          const notRetryable = failedAfterRetry.filter((line) => commandMustNotRetry(line));
+          failedAfterRetry.length = 0;
+          failedAfterRetry.push(...notRetryable);
+          for (const raw of retryable) {
+            const line = raw.trim();
             try {
               const ok = api.evalCommand(line.replace(/\\"/g, '"'));
-              if (ok !== false) {
-                failedFirstPass.splice(failedFirstPass.indexOf(line), 1);
-                applied.push(line);
-              }
-            } catch {}
+              if (ok === false && !commandAcceptsFalse(line, objectNames())) failedAfterRetry.push(raw);
+            } catch {
+              failedAfterRetry.push(raw);
+            }
           }
         }
 
@@ -288,6 +295,9 @@ export function attachGgbBridge(
           api.refreshViews?.();
           api.recalcDisplay?.();
         } catch {}
+
+        audit = auditConstruction(api, ledger);
+        ({ applied, failedFirstPass } = reconcileCommandResults(executable, failedAfterRetry, audit));
       }
 
       generation += 1;
@@ -297,6 +307,7 @@ export function attachGgbBridge(
         applied,
         failedFirstPass,
         durationMs: Math.round(performance.now() - t0),
+        audit,
         state: await collectState(api, ledger, generation, canvasRoot),
       };
     },
@@ -339,31 +350,13 @@ export function attachGgbBridge(
       } catch {
         return;
       }
-      if (!msg.id || !msg.op) return;
+      if (!msg?.id || !msg.op) return;
 
       const reply = (payload: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: msg.id, payload })); };
       const fail = (error: string) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ id: msg.id, error })); };
 
       try {
-        switch (msg.op) {
-          case 'ping':
-            reply(true);
-            break;
-          case 'getState':
-            reply(await bridge.getState());
-            break;
-          case 'apply': {
-            const a = (msg.args ?? {}) as { commands?: string[]; incremental?: boolean; ledger?: string[] };
-            reply(await bridge.apply({ commands: a.commands ?? [], incremental: a.incremental, ledger: a.ledger }));
-            break;
-          }
-          case 'reset':
-            bridge.reset();
-            reply(true);
-            break;
-          default:
-            fail(`未知操作: ${msg.op}`);
-        }
+        reply(await request(msg.op, msg.args));
       } catch (e) {
         fail(String(e instanceof Error ? e.message : e));
       }
