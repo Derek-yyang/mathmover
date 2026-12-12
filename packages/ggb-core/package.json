@@ -11,8 +11,10 @@
     "./construction-policy": "./src/construction-policy.ts",
     "./execution": "./src/execution.ts",
     "./semantic": "./src/semantic.ts",
+    "./sop-content": "./src/sop-content.ts",
     "./types": "./src/types.ts",
-    "./probe": "./src/probe.ts"
+    "./probe": "./src/probe.ts",
+    "./whitelist-content": "./src/whitelist-content.ts"
   },
   "scripts": {
     "test": "vitest run",

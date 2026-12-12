@@ -285,6 +285,8 @@ export default function App() {
       return;
     }
     if (event.name === 'ggb_get_state') setProgress('正在读取画布…');
+    else if (event.name === 'get_expert_prompt') setProgress('正在读取建模规则…');
+    else if (event.name === 'get_sop_cards') setProgress('正在读取写法卡…');
     else if (event.name === 'ggb_apply') {
       const input = event.input as { incremental?: boolean };
       setProgress(input.incremental ? '正在修改图形…' : '正在构建图形…');

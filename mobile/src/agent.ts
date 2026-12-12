@@ -6,6 +6,12 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { z } from 'zod';
 import type { ModelProtocol } from './lib/store';
 import { constructionInstructions, inspectConstruction } from './construction';
+import {
+  EXPERT_PROMPT_DESCRIPTION,
+  SOP_CARDS_DESCRIPTION,
+  getExpertPrompt,
+  getSopCards,
+} from './knowledge';
 
 export type SpikeEvent =
   | { type: 'delta'; text: string }
@@ -64,9 +70,36 @@ function createAgent(
   return new ToolLoopAgent({
     model: buildModel(config, fetchImpl, 'mathmover'),
     instructions: constructionInstructions(mode),
-    stopWhen: stepCountIs(8),
+    // 完整专家包、读取画布、分阶段 apply 与集中修正需要比原先的纯画图循环更多工具往返。
+    stopWhen: stepCountIs(12),
     onError: ({ error }) => { console.error('[agent-error]', error); },
     tools: {
+      get_expert_prompt: tool({
+        description: EXPERT_PROMPT_DESCRIPTION,
+        inputSchema: z.object({
+          category: z.enum(['A', 'B', 'C', 'D']).describe(
+            '题目类别（必填，你来判）：A 函数与图像 / B 平面几何 / C 解析几何 / D 立体几何',
+          ),
+        }),
+        execute: async ({ category }) => {
+          onEvent({ type: 'tool', name: 'get_expert_prompt', input: { category } });
+          return getExpertPrompt(category);
+        },
+      }),
+      get_sop_cards: tool({
+        description: SOP_CARDS_DESCRIPTION,
+        inputSchema: z.object({
+          names: z.array(z.string()).min(1).describe('卡片名列表，如 ["intersection", "locus"]'),
+        }),
+        execute: async ({ names }) => {
+          onEvent({ type: 'tool', name: 'get_sop_cards', input: { names } });
+          const result = getSopCards(names.map(String));
+          if (!result.cards.length) {
+            throw new Error(`没有取到任何卡片${result.unknown.length ? `（未知名：${result.unknown.join('、')}）` : ''}，请按目录里的名字取`);
+          }
+          return result;
+        },
+      }),
       ggb_get_state: tool({
         description: '读取当前 GeoGebra 画布对象、滑块和账本。',
         inputSchema: z.object({}),

@@ -22,11 +22,13 @@ import {
   buildCatalog,
   buildAllowedCommandsSuffix,
   CONSTRUCTION_APPLY_GUIDANCE,
+  EXPERT_PROMPT_DESCRIPTION,
   inspectLedger,
   loadCatalog,
   loadSopCards,
   loadWhitelist,
   semanticCheck,
+  SOP_CARDS_DESCRIPTION,
   type BoardState,
   type DiffResult,
 } from '@mathmover/ggb-core';
@@ -37,13 +39,6 @@ type ToolContent = Array<
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string }
 >;
-
-/** 题目分类学（get_expert_prompt 的判定标准；与 ggb-core 的类别→skill 映射同源）。 */
-const CATEGORY_TAXONOMY =
-  'A：函数与图像（一次函数、开口向上/向下的二次函数（抛物线）、三角函数、导数、一般函数）\n' +
-  'B：平面几何（圆、多边形、角平分线、平面向量）\n' +
-  'C：解析几何（椭圆、双曲线、开口向左/向右的抛物线、圆锥曲线）\n' +
-  'D：立体几何（正方体、四面体、空间动点、球、旋转体）';
 
 /** 模型友好：把 BoardState 压成一段可直接读的文本摘要。 */
 function describeState(s: BoardState): string {
@@ -285,14 +280,7 @@ export function createMcpServer(
 
   server.registerTool('get_expert_prompt', {
     title: '取题目建模方法 + 本类完整写法卡（增强）',
-    description:
-      '**题目增强——只在带了题目图片时取**：把题图变成动图才需要它。' +
-      '只有文字（哪怕读起来像题面），或「画一个正方体」「画条抛物线」这类直接指令，**都不要取**——' +
-      '取了它会按题图那套画（顶点与真实棱逐条展开、样式齐全），直接画不需要这个代价。' +
-      '一次取两样——① 专家 skill（8 步建模流程、每题必用的 GGB 通用写法、严格语法约束）；' +
-      '② 本类固定清单中的全部写法卡正文（指令示例、易错点，已嵌入对应流程步骤）。' +
-      '一次返回完整专家包，不需要选卡或重复调用 get_sop_cards 取已包含的卡；按题跳过无关分支。' +
-      'category 由你根据题目自己判，只决定取哪套建模知识。\n分类标准：\n' + CATEGORY_TAXONOMY,
+    description: EXPERT_PROMPT_DESCRIPTION,
     inputSchema: {
       category: z.enum(['A', 'B', 'C', 'D']).describe(
         '题目类别（必填，你来判）：A 函数与图像 / B 平面几何 / C 解析几何 / D 立体几何',
@@ -332,10 +320,7 @@ export function createMcpServer(
 
   server.registerTool('get_sop_cards', {
     title: '批量取写法卡',
-    description:
-      '按名字批量取写法卡正文（GGB 指令的具体写法、示例、易错点）。普通画图可从系统简报的目录取卡；' +
-      'get_expert_prompt 已包含本类全部固定卡，不要重复取；仅需包内未包含的补充写法时再取。' +
-      '不要凭记忆编指令。',
+    description: SOP_CARDS_DESCRIPTION,
     inputSchema: {
       names: z.array(z.string()).min(1).describe('卡片名列表，如 ["intersection", "locus"]'),
     },

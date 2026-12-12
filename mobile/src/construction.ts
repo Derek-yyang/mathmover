@@ -5,6 +5,7 @@ import {
   CONSTRUCTION_APPLY_GUIDANCE,
   CONSTRUCTION_FEEDBACK_GUIDANCE,
 } from '@mathmover/ggb-core/construction-policy';
+import { knowledgeInstructions } from './knowledge';
 
 export type ConstructionMode = 'build' | 'modify';
 
@@ -42,9 +43,12 @@ export function constructionInstructions(mode: ConstructionMode): string {
     '收到题目或题图后，先调用 ggb_get_state 读取当前画布。',
     '然后调用 ggb_apply 把 GeoGebra 指令下发到画布。',
     '必须调用工具，不要只在回复里描述构造步骤。',
-    'GeoGebra 语法示例：A=(0,0)；c: (x-1)^2+(y-2)^2=4；f(x)=x^2。',
+    '题目图片存在时，先判断 A/B/C/D 类别并调用 get_expert_prompt；纯文字或直接画图不取专家包。',
+    '需要具体写法时调用 get_sop_cards，不要凭记忆编指令。',
     CONSTRUCTION_FEEDBACK_GUIDANCE,
     CONSTRUCTION_APPLY_GUIDANCE,
+    '最终回复用中文简洁说明做了什么；上面的严格语法约束只约束 ggb_apply 的 commands，不要把指令清单当最终回复。',
+    knowledgeInstructions(),
   ];
   if (mode === 'modify') {
     lines.push('这是修改现有图形的请求：保留已有对象，只把新增或需要重定义的指令用 incremental=true 下发。');
