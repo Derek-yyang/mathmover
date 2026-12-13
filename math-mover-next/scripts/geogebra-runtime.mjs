@@ -74,9 +74,11 @@ async function install() {
     await writeFile(zip, bytes);
     // 只解压校验通过的固定官方归档，保留全部运行库和字体许可。
     if (process.platform === 'win32') {
-      const quote = value => "'" + value.replaceAll("'", "''") + "'";
-      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        `$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath ${quote(zip)} -DestinationPath ${quote(extracted)}`]);
+      // 不用 Expand-Archive：Windows PowerShell 5.1 可能加载到新版 Microsoft.PowerShell.Archive，
+      // 它调用的 ExtractToDirectory 重载在 .NET Framework 上不存在，解压会直接失败。
+      // System32 自带的 tar（bsdtar）能直接解 zip，和另一分支的 unzip 是同一种做法。
+      await mkdir(extracted, { recursive: true });
+      execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', zip, '-C', extracted]);
     } else execFileSync('unzip', ['-q', zip, '-d', extracted]);
     const source = join(extracted, 'GeoGebra');
     await readFile(join(source, config.codebase, 'web3d.nocache.js'));
