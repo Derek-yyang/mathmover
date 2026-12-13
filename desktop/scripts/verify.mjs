@@ -111,11 +111,11 @@ try {
     throw new Error('Electron profile 没有迁移到数据目录：' + profileDir);
   }
 
-  // 首次启动引导：数据目录是全新的，设置弹窗应该自动打开
-  const onboarding = await page.locator('[data-slot="settings-dialog"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
-  if (!onboarding) throw new Error('首次启动没有自动打开设置弹窗');
-  await page.keyboard.press('Escape');
-  await page.locator('[data-slot="settings-dialog"]').waitFor({ state: 'detached', timeout: 10_000 });
+  // 首次启动引导：数据目录是全新的，配置引导应该自动打开
+  const welcome = page.getByRole('dialog', { name: '初始配置与基本使用', exact: true });
+  await welcome.waitFor({ timeout: 30_000 });
+  await welcome.getByRole('button', { name: '稍后配置', exact: true }).click();
+  await welcome.waitFor({ state: 'hidden', timeout: 10_000 });
 
   // 桌面自定义标题栏：存在、菜单能开合（放在引导关闭之后，避免弹窗遮罩拦截点击）
   await page.locator('[data-slot="desktop-titlebar"]').waitFor({ timeout: 30_000 });
@@ -225,7 +225,7 @@ try {
 
   console.log(`PASS: 桌面壳启动并完成一次构造 → ${info.href}`);
   console.log(`  title=${info.title} objects=${info.objects}（A/B/c 已落到画布）0 浏览器错误`);
-  console.log(`  首次启动引导：设置弹窗已自动打开；8787 被占用=${squatted}（WebSocket 改用动态端口）`);
+  console.log(`  首次启动引导：配置引导已自动打开；8787 被占用=${squatted}（WebSocket 改用动态端口）`);
   console.log(`  自定义标题栏：存在且菜单可开合`);
   const shot = path.join(tempData, 'shell.png');
   await page.screenshot({ path: shot });

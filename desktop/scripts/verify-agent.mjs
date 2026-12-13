@@ -1,5 +1,5 @@
 /**
- * 桌面壳的 Agent 多轮冒烟：全新数据目录，首次启动后从设置界面保存 BYOK 配置，
+ * 桌面壳的 Agent 多轮冒烟：全新数据目录，首次启动先关掉配置引导，再从设置界面保存 BYOK 配置，
  * 在打包版界面里连发两轮，验证：
  *   1. /api/agent 能拉起随包 OpenCode，模型回复真的出现在界面上；
  *   2. 第二轮请求里带着第一轮的用户话与助手回复（原生会话续上了，不是每轮重开）。
@@ -106,12 +106,18 @@ try {
   page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
 
   await page.waitForFunction(() => !!window.ggbApplet?.getXML, null, { timeout: 120_000 });
+  // 全新安装首次启动会弹出配置引导：先「稍后配置」，再从设置里保存模型配置。
+  const welcome = page.getByRole('dialog', { name: '初始配置与基本使用', exact: true });
+  await welcome.waitFor({ timeout: 60_000 });
+  await welcome.getByRole('button', { name: '稍后配置', exact: true }).click();
+  await welcome.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   // 必须从未配置状态开始，且保存后不刷新页面：预写配置/重载会掩盖首次保存的状态同步问题。
   const settings = page.locator('[data-slot="settings-dialog"]');
   await settings.waitFor({ timeout: 60_000 });
-  const useBuiltin = settings.getByRole('button', { name: '使用 内置 Agent', exact: true });
-  if (await useBuiltin.count()) await useBuiltin.click({ timeout: 40_000 });
-  await page.waitForFunction(() => document.body.textContent.includes('当前 Agent 尚未登录'), null, { timeout: 40_000 });
+  // 桌面端首次启动默认选中内置 Agent，不需要再点「使用」。检测完成且未配置时，
+  // 输入区的提示是「请先连接一个可用模型」，等它出现再填表。
+  await page.waitForFunction(() => document.body.textContent.includes('请先连接一个可用模型'), null, { timeout: 40_000 });
   await settings.getByLabel('API 端点', { exact: true }).fill(`http://127.0.0.1:${mockPort}/v1`);
   // The key stays read-only until focused to prevent browser autofill from editing it.
   await settings.getByLabel('API 密钥', { exact: true }).click();
