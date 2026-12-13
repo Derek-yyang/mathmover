@@ -23,6 +23,8 @@ function errorMessage(error: unknown) {
  * Owns the browser-persisted courseware list and the set of live boards.
  * Only the active page and pages with a running turn stay mounted; an idle
  * page is snapshotted and removed, then restored when it becomes active.
+ * Full board snapshots are transient. Persisted pages retain commands and
+ * chat, so a reload rebuilds the board without manual view state.
  */
 export function useCoursewarePool() {
   const [pages, setPages] = useState<OnlineCoursewarePage[]>([]);

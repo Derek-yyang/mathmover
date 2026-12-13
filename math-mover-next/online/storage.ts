@@ -1,6 +1,11 @@
 import { openIndexedDatabase, requestResult, transactionDone } from '@/lib/indexed-db';
 import type { AgentChatMessage } from '@/components/dashboard/types';
 
+/**
+ * Browser-persisted courseware data. The live GeoGebra snapshot is deliberately
+ * excluded, so a reload rebuilds the board from commands while manual view
+ * changes remain session-only.
+ */
 export interface OnlineCoursewarePage {
   id: string;
   title: string;
