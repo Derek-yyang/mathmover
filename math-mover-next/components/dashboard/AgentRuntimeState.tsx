@@ -5,6 +5,7 @@ import type { RuntimeOption } from './AgentChatPanel';
 import { agentFailure, agentResponseError, type AgentDiagnostic } from '@/lib/agent-diagnostics';
 import { purgeLegacyByokKey } from '@/lib/byok-config';
 import { effectiveModelId } from '@/lib/agent-picker';
+import { desktopBridge } from '@/lib/desktop-bridge';
 
 interface AgentRuntimeState {
   runtimes: RuntimeOption[];
@@ -17,7 +18,7 @@ interface AgentRuntimeState {
   busy: boolean;
   runningCoursewareIds: ReadonlySet<string>;
   setEditorBusy: (editorId: string, busy: boolean, coursewareId?: string) => void;
-  selectRuntime: (id: string) => void;
+  selectRuntime: (id: string, testedRuntime?: RuntimeOption) => boolean;
   refreshRuntimes: (options?: { fresh?: boolean }) => Promise<void>;
   /** Apply canonical metadata returned by a configuration save without detection. */
   updateRuntime: (runtime: RuntimeOption) => void;
@@ -87,8 +88,9 @@ export function AgentRuntimeProvider({ children }: { children: ReactNode }) {
         else list[index] = runtime;
       }
       setRuntimes(list);
-      // 已选 Agent 检测失败也不静默切换；只为首次进入选默认值。
-      setActiveRuntimeId(previous => previous ?? list.find(item => item.usable)?.id ?? list[0]?.id);
+      // 桌面端首次选择内置 Agent，模型配置完成后即可开始使用。
+      const desktopDefault = desktopBridge() ? list.find(item => item.id === 'byok')?.id : undefined;
+      setActiveRuntimeId(previous => previous ?? desktopDefault ?? list.find(item => item.usable)?.id ?? list[0]?.id);
     } catch (error) {
       if (pending.current === controller) setDetectionError(agentFailure({
         stage: 'detect', message: controller.signal.aborted ? '检测等待超过 30 秒。' : error instanceof Error ? error.message : String(error),
@@ -113,11 +115,14 @@ export function AgentRuntimeProvider({ children }: { children: ReactNode }) {
       : [...previous, runtime]);
   }, []);
 
-  const selectRuntime = useCallback((id: string) => {
-    if (busy || !runtimes.some(item => item.id === id && item.usable)) return;
+  const selectRuntime = useCallback((id: string, testedRuntime?: RuntimeOption) => {
+    const runtime = testedRuntime ?? runtimes.find(item => item.id === id);
+    if (busy || runtime?.id !== id || !runtime.usable) return false;
+    if (testedRuntime) updateRuntime(testedRuntime);
     setActiveRuntimeId(id);
     try { localStorage.setItem('mm.agentId', id); } catch {}
-  }, [busy, runtimes]);
+    return true;
+  }, [busy, runtimes, updateRuntime]);
 
   const recordFailure = useCallback((diagnostic: AgentDiagnostic) => {
     setRuntimeFailures(previous => new Map(previous).set(diagnostic.runtimeId, diagnostic));

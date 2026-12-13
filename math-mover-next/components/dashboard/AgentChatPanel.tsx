@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AssistantRuntimeProvider, ComposerPrimitive, SimpleImageAttachmentAdapter, ThreadPrimitive, useExternalStoreRuntime, type AttachmentAdapter } from '@assistant-ui/react';
 import { ChevronDown, Loader2, Sparkles } from 'lucide-react';
 import type { AgentChatMessage, ChatAttachment } from './types';
@@ -22,6 +22,7 @@ import {
   attachmentSlots, isSupportedAttachmentType,
 } from '@/lib/attachment-policy';
 import type { SendBlock } from '@/lib/agent-send-readiness';
+import { FIRST_DRAWING_PROMPT } from '@/lib/model-onboarding';
 
 export interface RuntimeOption {
   id: string; name: string; version: string | null; usable: boolean;
@@ -33,6 +34,7 @@ export interface RuntimeOption {
 }
 interface AgentChatPanelProps {
   composerDrafts?: ComposerDrafts;
+  firstDrawing?: boolean;
   messages: AgentChatMessage[]; isLoading: boolean; sendDisabled?: boolean;
   sendBlock?: SendBlock; onReconnectBoard?: () => void; onOpenSettings?: () => void;
   conversationId?: string; editorId?: string; loadingStatusText?: string;
@@ -56,7 +58,7 @@ const subscribeReducedMotion = (notify: () => void) => {
 const getReducedMotion = () => window.matchMedia(reducedMotionQuery).matches;
 const getServerReducedMotion = () => true;
 
-function ChatThread({ messages, isLoading, sendDisabled = false, sendBlock, onReconnectBoard, onOpenSettings, loadingStatusText = '等待 Agent 回复…',
+function ChatThread({ messages, firstDrawing, isLoading, sendDisabled = false, sendBlock, onReconnectBoard, onOpenSettings, loadingStatusText = '等待 Agent 回复…',
   onSendMessage, onEditMessage, onStopRun, canAttachImages,
   models, modelSource, selectedModel, onSelectModel,
   reasoningOptions, selectedEffort, onSelectEffort, onConfigureModel, drafts, draftId, header }: AgentChatPanelProps & {
@@ -136,6 +138,13 @@ function ChatThread({ messages, isLoading, sendDisabled = false, sendBlock, onRe
   // 供 adapter 读实时附件表（见上：它在 provider 之上，够不着 useAui）
   runtimeRef.current = runtime;
   const draftError = useComposerDraft(runtime.thread.composer, drafts, draftId);
+  const hasPrefilledExample = useRef(false);
+  useLayoutEffect(() => {
+    if (!firstDrawing || hasPrefilledExample.current) return;
+    hasPrefilledExample.current = true;
+    const composer = runtime.thread.composer;
+    if (!composer.getState().text) composer.setText(FIRST_DRAWING_PROMPT);
+  }, [firstDrawing, runtime.thread.composer]);
   return <AssistantRuntimeProvider runtime={runtime}>
     {/* 拖入区是**整个对话区**，不只是输入框。
         库的 dropzone 用 capture 阶段接管 dragenter/over/leave/drop（消息区里子元素自己的

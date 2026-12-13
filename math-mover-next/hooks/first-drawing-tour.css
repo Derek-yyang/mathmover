@@ -1,0 +1,57 @@
+.driver-popover.mm-first-drawing {
+  max-width: 285px;
+  padding: 16px;
+  border: 1px solid var(--mm-border-stone-200);
+  border-radius: 14px;
+  background: var(--mm-surface);
+  color: var(--mm-text-stone-900);
+  font-family: inherit;
+}
+
+.driver-popover.mm-first-drawing .driver-popover-title {
+  padding-right: 26px;
+  color: var(--mm-text-stone-900);
+  font-size: 15px;
+}
+
+.driver-popover.mm-first-drawing .driver-popover-description {
+  color: var(--mm-text-stone-700);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.driver-popover.mm-first-drawing .driver-popover-close-btn {
+  color: var(--mm-text-stone-600);
+}
+
+.driver-popover.mm-first-drawing .driver-popover-arrow-side-left {
+  border-left-color: var(--mm-surface);
+}
+
+.driver-popover.mm-first-drawing .driver-popover-arrow-side-right {
+  border-right-color: var(--mm-surface);
+}
+
+.driver-popover.mm-first-drawing .driver-popover-arrow-side-top {
+  border-top-color: var(--mm-surface);
+}
+
+.driver-popover.mm-first-drawing .driver-popover-arrow-side-bottom {
+  border-bottom-color: var(--mm-surface);
+}
+
+/* 指向滑块圆点的箭头：贴着网格线也看得清，缓慢浮动把视线引过去。 */
+.mm-first-drawing-hint {
+  color: var(--mm-text-emerald-700);
+  filter: drop-shadow(0 0 1.5px var(--mm-surface)) drop-shadow(0 0 1.5px var(--mm-surface));
+  animation: mm-first-drawing-hint-bob 1.4s ease-in-out infinite;
+}
+
+@keyframes mm-first-drawing-hint-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-first-drawing-hint { animation: none; }
+}

@@ -6,6 +6,7 @@ export type ByokProbeResult = {
   ok: boolean;
   status: 'ready' | 'not-logged-in' | 'broken' | 'unverified';
   message: string;
+  field?: 'key' | 'model' | 'endpoint';
 };
 
 export type ByokModelsResult = ByokProbeResult & { models?: ByokModel[] };
@@ -91,22 +92,23 @@ function invocationFailure(label: string, status: number, data: unknown): ByokPr
   const details = [error.code, error.type, error.status, error.message].filter(value => typeof value === 'string').join(' ');
   let message: string;
   let state: ByokProbeResult['status'] = 'broken';
+  let field: ByokProbeResult['field'];
   if (status === 401 || /invalid[_ -]?(api[_ -]?)?key|invalid credential|authentication_error/i.test(details)) {
-    state = 'not-logged-in'; message = '密钥无效或已失效，请检查并重新保存。';
+    state = 'not-logged-in'; field = 'key'; message = '密钥无效或已失效，请检查后重试。';
   } else if (status === 402 || /insufficient[_ -]?(quota|funds|balance|credits)|credit balance|billing_hard_limit/i.test(details)) {
     message = '服务商返回余额或配额不足，请检查账户及上游服务额度。';
   } else if (status === 403 || /permission_denied|permission_error/i.test(details)) {
-    state = 'not-logged-in'; message = '调用被拒绝，请检查密钥的模型权限及服务商访问限制。';
+    state = 'not-logged-in'; field = 'key'; message = '调用被拒绝，请检查密钥的模型权限及服务商访问限制。';
   } else if (status === 429 || /rate_limit/i.test(details)) {
     message = '请求受到限流，请稍后再试。';
   } else if (status === 404 || status === 405 || /model_not_found|not_found_error/i.test(details)) {
-    state = 'unverified'; message = '模型或调用地址不存在，请检查模型 ID、基础地址与接口格式。';
+    state = 'unverified'; field = 'model'; message = '模型或调用地址不存在，请检查模型 ID、基础地址与接口格式。';
   } else if (status === 400 || status === 422) {
-    state = 'unverified'; message = '测试请求被拒绝，请检查接口格式及模型所需参数。';
+    state = 'unverified'; field = 'model'; message = '测试请求被拒绝，请检查接口格式及模型所需参数。';
   } else {
     message = status >= 400 ? `模型服务返回 HTTP ${status}，请稍后重试或检查服务商状态。` : '模型服务返回错误，未能完成测试调用。';
   }
-  return { ok: false, status: state, message: `${label}：${message}` };
+  return { ok: false, status: state, message: `${label}：${message}`, field };
 }
 
 /** A valid text reply proves generation; a token-limited reasoning reply also proves invocation. */
@@ -145,7 +147,7 @@ function invocationReply(apiFormat: ApiFormat, data: Record<string, unknown>): {
   };
 }
 
-/** One short generation using the saved model. No discovery, retries, tools or configuration writes. */
+/** One short generation. No discovery, retries, tools or configuration writes. */
 export async function probeByokConfig(
   config: ByokConfig,
   request: typeof fetch = fetch,
@@ -157,12 +159,12 @@ export async function probeByokConfig(
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   try {
     const base = config.baseUrl.trim().replace(/\/+$/, '');
-    const url = new URL(base);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-      return { ok: false, status: 'unverified', message: `${label}：请填写有效的 HTTP(S) 基础地址，无需查询参数。` };
+    const url = URL.parse(base);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      return { ok: false, status: 'unverified', field: 'endpoint', message: `${label}：请填写有效的 HTTP(S) 基础地址，无需查询参数。` };
     }
     const model = config.model.trim();
-    if (!model) return { ok: false, status: 'unverified', message: `${label}：请先填写并保存模型 ID。` };
+    if (!model) return { ok: false, status: 'unverified', field: 'model', message: `${label}：请先填写模型 ID。` };
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     const key = config.apiKey.trim();
     const prompt = 'Reply with exactly OK.';

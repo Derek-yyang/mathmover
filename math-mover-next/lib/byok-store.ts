@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { resolveApiFormat, type ApiFormat } from '../../packages/agent-runtime/src/api-format.ts';
 import { resolveByokKey } from './byok-key-scope.ts';
 
@@ -41,6 +42,7 @@ export interface ByokConfigView {
 }
 
 const FILE = 'byok.json';
+export type ByokConfigDraft = Omit<Partial<ByokConfig>, 'apiKey'> & { apiKey?: string | null };
 
 export function loadByokConfig(root: string): ByokConfig | null {
   try {
@@ -69,23 +71,34 @@ export function maskByokConfig(config: ByokConfig | null): ByokConfigView {
 }
 
 /**
- * 保存（整体替换；key 语义三态）：
+ * 合成待保存的配置（同样用于验证草稿；key 语义三态）：
  *   - 非空字符串 → 覆盖
  *   - 空串 / 不传  → 仅同源端点保留原 key；跨源必须填写新 key 或显式清除
  *   - null        → **清除**（换人用/测试还原）
- * 返回保存后的掩码视图。
  */
-export function saveByokConfig(root: string, next: Omit<Partial<ByokConfig>, 'apiKey'> & { apiKey?: string | null }): ByokConfigView {
-  const prev = loadByokConfig(root);
+export function mergeByokConfig(prev: ByokConfig | null, next: ByokConfigDraft): ByokConfig {
   const baseUrl = typeof next.baseUrl === 'string' ? next.baseUrl.trim() : (prev?.baseUrl ?? '');
-  const merged: ByokConfig = {
+  return {
     apiFormat: resolveApiFormat(next.apiFormat === undefined ? prev?.apiFormat : next.apiFormat),
     baseUrl,
     apiKey: resolveByokKey(baseUrl, next.apiKey, prev),
     model: typeof next.model === 'string' ? next.model.trim() : (prev?.model ?? ''),
     reasoningLevels: typeof next.reasoningLevels === 'string' ? next.reasoningLevels.trim() : (prev?.reasoningLevels ?? ''),
   };
-  fs.writeFileSync(path.join(root, FILE), JSON.stringify(merged), 'utf-8');
+}
+
+/** 整体替换配置文件，返回掩码视图。 */
+export function saveByokConfig(root: string, next: ByokConfigDraft): ByokConfigView {
+  const merged = mergeByokConfig(loadByokConfig(root), next);
+  const target = path.join(root, FILE);
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(merged), { encoding: 'utf-8', flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(temp, target);
+  } catch (error) {
+    try { fs.rmSync(temp, { force: true }); } catch { /* Keep the original write error. */ }
+    throw error;
+  }
   return maskByokConfig(merged);
 }
 

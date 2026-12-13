@@ -45,7 +45,7 @@ const questions: Array<{ id: string; question: string; answer: ReactNode }> = [
   },
 ];
 
-export default function HelpSettings() {
+export default function HelpSettings({ onReplayModelSetup }: { onReplayModelSetup?: () => void }) {
   const idPrefix = useId();
   const [expandedQuestions, setExpandedQuestions] = useState(() => new Set<string>());
 
@@ -60,6 +60,8 @@ export default function HelpSettings() {
 
   return <section aria-labelledby="help-settings-title">
     <h3 id="help-settings-title" className="text-base font-semibold text-[var(--mm-text-stone-800)]">帮助与快捷键</h3>
+    {onReplayModelSetup && <button type="button" onClick={onReplayModelSetup}
+      className="mt-3 rounded text-sm font-medium text-[var(--mm-text-emerald-800)] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mm-border-emerald-700)]">打开使用引导</button>}
     <section aria-labelledby="help-shortcuts-title" className="mt-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h4 id="help-shortcuts-title" className="text-sm font-medium text-[var(--mm-text-stone-800)]">快捷键</h4>

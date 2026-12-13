@@ -576,13 +576,12 @@ function createWindow(nextPort) {
     }
   });
 
-  // 首次启动且还没配过端点：把设置弹窗带出来。普通用户不知道还要先配模型；
-  // 只看一次（marker 落盘），之后关掉就不会再自动弹。
   // 页面每次加载（含刷新）都补发一次当前更新状态，不依赖事件与订阅的先后。
   mainWindow.webContents.on('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-state', updateState.get());
   });
 
+  // 全新安装首次启动时邀请配置模型。之后可从聊天输入区和帮助重新打开。
   const marker = path.join(DATA_DIR, '.desktop-onboarded');
   const onboarding = !fs.existsSync(marker) && !fs.existsSync(path.join(DATA_DIR, 'byok.json'));
   onboardingLaunch = onboarding;

@@ -37,7 +37,8 @@ export interface GeoGebraApi {
   getViewProperties?: (view: number) => unknown;
   getGraphicsOptions?: (view: number) => unknown;
   getPerspectiveXML?: () => string;
-  getXML?: () => string;
+  getXML?: (objectName?: string) => string;
+  getVisible?: (objectName: string) => boolean;
   setXML?: (xml: string) => void;
   setCoordSystem?: (xMin: number, xMax: number, yMin: number, yMax: number) => void;
   refreshViews: () => void;

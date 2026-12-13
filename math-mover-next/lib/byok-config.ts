@@ -55,16 +55,26 @@ export async function saveByokConfig(input: {
   reasoningLevels?: string;
   /** 空 = 同源时保留已存的 key；null = 不使用密钥 */
   apiKey?: string | null;
-}): Promise<ByokConfigView & { runtime: RuntimeOption }> {
+}, options?: { verify?: boolean; signal?: AbortSignal }): Promise<ByokConfigView & { runtime: RuntimeOption }> {
   const res = await fetch('/api/byok', {
     method: 'POST',
+    signal: options?.signal,
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, verify: options?.verify }),
   });
   if (!res.ok) {
-    const error = await res.json().catch(() => null) as { error?: string } | null;
-    throw new Error(error?.error ?? `保存 BYOK 配置失败（HTTP ${res.status}）`);
+    const error = await res.json().catch(() => null) as { error?: string; field?: ByokSetupError['field'] } | null;
+    throw new ByokSetupError(error?.error ?? `保存模型配置失败（HTTP ${res.status}）`, error?.field);
   }
   const view = await res.json() as ByokConfigView & { runtime: RuntimeOption };
   return { ...view, apiFormat: resolveApiFormat(view.apiFormat) };
+}
+
+export class ByokSetupError extends Error {
+  readonly field?: 'key' | 'model' | 'endpoint';
+
+  constructor(message: string, field?: ByokSetupError['field']) {
+    super(message);
+    this.field = field;
+  }
 }

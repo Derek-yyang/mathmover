@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, Suspense, useCallback } from 'react';
+import { useState, useRef, useEffect, Suspense, useCallback, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { X } from 'lucide-react';
 import ControlDeck from '@/components/dashboard/ControlDeck';
@@ -31,6 +31,10 @@ import { agentSendBlock } from '@/lib/agent-send-readiness';
 import { prepareAgentImages } from '@/lib/agent-image-payload';
 import { openSettings } from '@/lib/settings-navigation';
 import { ComposerDrafts } from '@/lib/composer-drafts';
+import { desktopBridge } from '@/lib/desktop-bridge';
+import { openModelSetup } from '@/lib/model-onboarding';
+import { useFirstDrawingTour } from '@/hooks/useFirstDrawingTour';
+import FirstDrawingSliderHint from '@/components/dashboard/FirstDrawingSliderHint';
 
 export default function Dashboard({ wsUrl }: { wsUrl: string }) {
   return (
@@ -51,12 +55,13 @@ function DashboardContent({ wsUrl }: { wsUrl: string }) {
   const router = useRouter();
   const requestedId = params.get('history_id') ?? undefined;
   const request = params.get('action') === 'new' ? 'new' : requestedId ?? 'blank';
+  const firstDrawing = request === 'new' && params.get('example') === 'first-drawing' && !!desktopBridge();
   const [drafts] = useState(() => new ComposerDrafts());
-  type Workspace = { key: string; initialId?: string; id?: string; error?: string | null };
+  type Workspace = { key: string; initialId?: string; id?: string; error?: string | null; firstDrawing?: boolean };
   const [pool, setPool] = useState(() => {
     const key = crypto.randomUUID();
     const id = request === 'new' ? undefined : requestedId;
-    return { request, activeKey: key, entries: [{ key, initialId: id, id }] as Workspace[] };
+    return { request, activeKey: key, entries: [{ key, initialId: id, id, firstDrawing }] as Workspace[] };
   });
   // Preserve the mounted editor (and its stream/bridge) when its URL first gains
   // an ID. Only the selected editor follows navigation; retained ones never do.
@@ -65,7 +70,8 @@ function DashboardContent({ wsUrl }: { wsUrl: string }) {
     const existing = request === 'new' ? undefined : request === 'blank'
       ? current && !current.id ? current : undefined
       : pool.entries.find(entry => entry.id === requestedId);
-    const next = existing ?? { key: crypto.randomUUID(), initialId: request === 'new' ? undefined : requestedId, id: request === 'new' ? undefined : requestedId };
+    const id = request === 'new' ? undefined : requestedId;
+    const next = existing ?? { key: crypto.randomUUID(), initialId: id, id, firstDrawing };
     setPool({ request, activeKey: next.key, entries: existing ? pool.entries : [...pool.entries, next] });
   }
   useEffect(() => {
@@ -84,7 +90,7 @@ function DashboardContent({ wsUrl }: { wsUrl: string }) {
     {pool.entries.map(entry => <div key={entry.key} data-slot="courseware-workspace" data-courseware-id={entry.id}
       data-active={entry.key === pool.activeKey ? 'true' : 'false'} aria-hidden={entry.key !== pool.activeKey} inert={entry.key !== pool.activeKey}
       className={`absolute inset-0 h-full w-full ${entry.key === pool.activeKey ? '' : 'invisible pointer-events-none'}`}>
-      <DashboardWorkspace wsUrl={wsUrl} workspaceKey={entry.key} initialId={entry.initialId} active={entry.key === pool.activeKey}
+      <DashboardWorkspace wsUrl={wsUrl} workspaceKey={entry.key} initialId={entry.initialId} active={entry.key === pool.activeKey} firstDrawing={entry.firstDrawing}
         drafts={drafts} onIdentity={identify} onRelease={release} onSaveError={reportSaveError} />
     </div>)}
     {failed && <div role="alert" className="absolute inset-x-2 top-14 z-30 rounded-lg bg-[var(--mm-bg-amber-50)] p-3 text-sm text-[var(--mm-text-amber-900)]">
@@ -97,8 +103,8 @@ function DashboardContent({ wsUrl }: { wsUrl: string }) {
   </>;
 }
 
-function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, onIdentity, onRelease, onSaveError }: {
-  wsUrl: string; workspaceKey: string; initialId?: string; active: boolean; drafts: ComposerDrafts;
+function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawing, drafts, onIdentity, onRelease, onSaveError }: {
+  wsUrl: string; workspaceKey: string; initialId?: string; active: boolean; firstDrawing?: boolean; drafts: ComposerDrafts;
   onIdentity: (key: string, id: string) => void; onRelease: (key: string) => void;
   onSaveError: (key: string, error: string) => void;
 }) {
@@ -117,21 +123,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const canvasWorkspaceRef = useRef<HTMLDivElement>(null);
-
-  // 桌面版首次启动（main 在 URL 上带 onboarding=1）自动打开设置——普通用户不知道
-  // 还要先配端点/密钥；浏览器开发环境没有这个参数，不会被打扰。
-  // 实际打开时再摘掉参数；开发模式的 effect 重放不能提前消耗引导标记。
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get('onboarding') !== '1') return;
-    const timer = setTimeout(() => {
-      const current = new URL(window.location.href);
-      current.searchParams.delete('onboarding');
-      window.history.replaceState(null, '', current.toString());
-      openSettings();
-    }, 800);
-    return () => clearTimeout(timer);
-  }, []);
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   const handleToggleFullscreen = async () => {
     const workspace = canvasWorkspaceRef.current;
@@ -307,8 +299,22 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
     return () => { cancelled = true; };
   }, [active, isLoading, settling, flush, onRelease, onSaveError, workspaceKey]);
   const [connectionStatus, setConnectionStatus] = useState<GgbConnectionStatus>('loading');
-  const sendBlock = agentSendBlock({ connection: connectionStatus, detecting,
-    detectionFailed: !!detectionError, active: runtimes.find(runtime => runtime.id === activeRuntimeId) });
+  const isDesktop = !!desktopBridge();
+  const activeRuntime = runtimes.find(runtime => runtime.id === activeRuntimeId);
+  const sendBlock = useMemo(() => {
+    const blocked = agentSendBlock({ connection: connectionStatus, detecting,
+      detectionFailed: !!detectionError, active: activeRuntime });
+    if (!isDesktop || blocked?.action !== 'settings') return blocked;
+    return {
+      ...blocked,
+      message: activeRuntimeId === 'byok' ? '请先连接一个可用模型，再发送题目。' : blocked.message,
+      actionLabel: '配置模型',
+    };
+  }, [connectionStatus, detecting, detectionError, activeRuntime, activeRuntimeId, isDesktop]);
+  const { begin: beginFirstDrawing, completed: firstDrawingCompleted, sliderHint } = useFirstDrawingTour({
+    enabled: active && !!firstDrawing, workspace: workspaceRef, api: ggbApplet,
+    readyToSend: canSend && !sendBlock, running: isLoading || settling,
+  });
   const bridgeCleanup = useRef<ReturnType<typeof attachGgbBridge> | null>(null);
   useEffect(() => () => bridgeCleanup.current?.(), []);
   const reconnectBridge = useCallback(() => bridgeCleanup.current?.reconnect(), []);
@@ -413,6 +419,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
       if (isLoading || settling || abortRef.current || !canSend || sendBlock) return;
       const priorMessages = editMessageId ? historyBeforeUserMessage(messages, editMessageId) : messages;
       if (!priorMessages || (!text.trim() && !attachments.length)) return;
+      beginFirstDrawing();
       // An edited turn must not resume the CLI session containing the superseded replies.
       if (editMessageId) sessionIdRef.current = undefined;
       clearFailure(activeRuntimeId);
@@ -635,7 +642,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
         setLoadingStatusText('准备就绪');
       }
     },
-    [isLoading, settling, activeRuntimeId, selectedModel, selectedEffort, recordFailure, clearFailure, messages, canSend, sendBlock, flush, windowId],
+    [isLoading, settling, activeRuntimeId, selectedModel, selectedEffort, recordFailure, clearFailure, messages, canSend, sendBlock, flush, windowId, beginFirstDrawing],
   );
 
   const handleEditMessage = useCallback(async (messageId: string, text: string, attachments: ChatAttachment[]) => {
@@ -643,7 +650,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
   }, [handleSendMessage]);
 
   return (
-    <div data-slot="dashboard-root" className="flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-[var(--mm-canvas-shell)] [[data-desktop]_&]:h-[calc(100dvh-var(--desktop-titlebar-height,40px))]">
+    <div ref={workspaceRef} data-slot="dashboard-root" className="flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-[var(--mm-canvas-shell)] [[data-desktop]_&]:h-[calc(100dvh-var(--desktop-titlebar-height,40px))]">
       {/* 工具栏与画布共用一个工作区；全屏时保留同一个 Applet 实例。 */}
       <div
         ref={canvasWorkspaceRef}
@@ -683,6 +690,8 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
         )}
         <div data-slot="board-surface" className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden ${isFullscreen ? '' : 'mx-2 mb-2 rounded-lg border border-[var(--mm-border-stone-300)]'}`}>
           <CanvasStage onAppletReady={handleAppletReadyWithBridge} blocked={courseware.isRestoring} opening={courseware.isOpening} active={active} />
+          {sliderHint && <FirstDrawingSliderHint x={sliderHint.x} y={sliderHint.y} />}
+          {firstDrawingCompleted && <p role="status" className="pointer-events-none absolute inset-x-3 bottom-3 z-10 ml-auto w-fit rounded-lg bg-[var(--mm-bg-emerald-50)] px-3 py-2 text-sm text-[var(--mm-text-emerald-900)] shadow-sm">绘图示例已完成。可继续编辑当前课件。</p>}
         </div>
       </div>
 
@@ -690,6 +699,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
       <ResizableChatRegion disabled={isFullscreen}>
         <AgentChatPanel
           composerDrafts={drafts}
+          firstDrawing={firstDrawing}
           messages={messages}
           conversationId={courseware.summary?.id}
           editorId={courseware.editorId}
@@ -697,7 +707,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, drafts, on
           sendDisabled={settling || !courseware.canSend || !!sendBlock}
           sendBlock={sendBlock}
           onReconnectBoard={reconnectBridge}
-          onOpenSettings={openSettings}
+          onOpenSettings={isDesktop ? () => openModelSetup() : openSettings}
           loadingStatusText={loadingStatusText}
           onSendMessage={handleSendMessage}
           onEditMessage={handleEditMessage}

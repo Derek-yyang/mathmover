@@ -65,7 +65,7 @@ export default function AssistantChatComposer({ canAttachImages, isLoading, onSt
     setAttachmentLimitExceeded(false);
   });
   return <div className="shrink-0 px-3 pt-2 pb-3">
-    <ComposerPrimitive.Root aria-label="题目输入区"
+    <ComposerPrimitive.Root aria-label="题目输入区" data-slot="problem-composer"
       className="rounded-2xl border border-[var(--mm-border-stone-300)] bg-[var(--mm-surface)] p-3 transition-colors motion-reduce:transition-none">
       {hasAttachments && <div aria-label="待发送图片" className="mb-3 flex items-start gap-2 overflow-x-auto overflow-y-hidden">
         <ComposerPrimitive.Attachments>{({ attachment }) => {
@@ -83,10 +83,12 @@ export default function AssistantChatComposer({ canAttachImages, isLoading, onSt
           </AttachmentPrimitive.Root>;
         }}</ComposerPrimitive.Attachments>
       </div>}
+      {/* 自动高度在不带滚动条的隐藏文本框里测量。真实输入框一旦出现滚动条，内容区就窄 15px，
+          量出的行数会比实际少一行，所以这里让滚动条宽度始终预留，两边保持一致。 */}
       <ComposerPrimitive.Input aria-label="题目描述" placeholder="输入题目，或粘贴题目截图…" minRows={1} maxRows={8}
         aria-describedby={!isLoading && sendBlock ? sendBlockId : undefined}
         submitMode={sendBlock || incompatibleAttachments || attachmentsNotReady ? 'none' : 'enter'}
-        className="block w-full resize-none bg-transparent text-sm leading-6 text-[var(--mm-text-stone-800)] placeholder:text-[var(--mm-text-stone-600)] focus:outline-none" />
+        className="block w-full resize-none scrollbar-gutter-stable bg-transparent text-sm leading-6 text-[var(--mm-text-stone-800)] placeholder:text-[var(--mm-text-stone-600)] focus:outline-none" />
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1">
           {/* 上传入口用库的 `AddAttachment`：它自己造一个临时 input、`accept` 取自
@@ -135,7 +137,7 @@ export default function AssistantChatComposer({ canAttachImages, isLoading, onSt
       <span role="status">{sendBlock.message}</span>
       {sendBlock.action && onResolveSendBlock && <button type="button" onClick={onResolveSendBlock}
         className="rounded text-[var(--mm-text-emerald-800)] underline underline-offset-4 hover:text-[var(--mm-text-emerald-900)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mm-border-emerald-700)]">
-        {sendBlock.action === 'reconnect' ? '重新连接' : sendBlock.action === 'settings' ? '打开设置' : '重新检测'}
+        {sendBlock.actionLabel ?? (sendBlock.action === 'reconnect' ? '重新连接' : sendBlock.action === 'settings' ? '打开设置' : '重新检测')}
       </button>}
     </div>}
     {attachmentError && <p role="alert" className="mt-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">{attachmentError}</p>}

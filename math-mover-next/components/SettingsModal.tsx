@@ -22,6 +22,7 @@ import { SettingsSections, SettingsProviderTabs, type SettingsSection, type Sett
 import { SettingsButton } from './settings/SettingsControls';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from './assistant-ui/ui/dialog';
 import { desktopBridge } from '@/lib/desktop-bridge';
+import { openModelSetup } from '@/lib/model-onboarding';
 import desktopPackage from '../../desktop/package.json';
 
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -108,7 +109,10 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           </div>
           {section === 'appearance' && <AppearanceSettings />}
           <div hidden={section !== 'storage'}><DataStorageSettings active={section === 'storage'} /></div>
-          {section === 'help' && <HelpSettings />}
+          {section === 'help' && <HelpSettings onReplayModelSetup={desktopBridge() ? () => requestClose(() => {
+            onClose();
+            openModelSetup(true);
+          }) : undefined} />}
           {section === 'about' && <AboutSettings version={version} />}
       </SettingsSections>
     </div>

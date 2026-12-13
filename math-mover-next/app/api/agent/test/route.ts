@@ -18,7 +18,7 @@ import { loadByokConfig, isByokRunnable } from '@/lib/byok-store';
 import { probeByokConfig } from '@/lib/byok-probe';
 import { isSameLocalOrigin } from '@/lib/server/same-origin';
 
-type TestResult = { ok: boolean; status: 'ready' | 'not-logged-in' | 'broken' | 'unconfigured' | 'unverified'; message: string; version?: string | null };
+type TestResult = { ok: boolean; status: 'ready' | 'not-logged-in' | 'broken' | 'unconfigured' | 'unverified'; message: string; version?: string | null; authStatus?: 'ok' | 'missing' | 'unknown' };
 
 async function testByok(signal: AbortSignal): Promise<TestResult> {
   const config = loadByokConfig(dataDirectory());
@@ -60,6 +60,7 @@ export async function POST(req: Request): Promise<Response> {
   return Response.json({
     ok: true,
     status: 'ready',
+    authStatus: detected.authStatus,
     message: detected.authMessage && detected.authStatus === 'ok' ? `就绪 · ${detected.authMessage}` : '就绪（登录状态未知，不影响本地运行检测）。',
     version: detected.version,
   } satisfies TestResult);

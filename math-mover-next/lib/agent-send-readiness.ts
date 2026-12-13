@@ -3,6 +3,7 @@ import type { GgbConnectionStatus } from './ggb-connection';
 export interface SendBlock {
   message: string;
   action?: 'reconnect' | 'settings' | 'rescan';
+  actionLabel?: string;
 }
 
 /** Only known prerequisites block a new turn; unknown auth remains server-validated. */
