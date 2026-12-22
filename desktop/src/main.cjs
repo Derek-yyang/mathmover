@@ -25,6 +25,7 @@ const { TITLEBAR_COLORS, DEFAULT_OVERLAY, titleBarColor } = require('./titlebar-
 const { createMacUpdater } = require('./mac-updates.cjs');
 const { createSparkleUpdater } = require('./sparkle-updates.cjs');
 const { createReleaseNotesState } = require('./release-notes-state.cjs');
+const { createGuideState } = require('./guide-state.cjs');
 
 const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
@@ -581,12 +582,15 @@ function createWindow(nextPort) {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-state', updateState.get());
   });
 
-  // 全新安装首次启动时邀请配置模型。之后可从聊天输入区和帮助重新打开。
+  // 全新安装首次启动、或升级后还没看过这一版引导时，带出使用引导。
+  // 之后可从聊天输入区和帮助重新打开。
   const marker = path.join(DATA_DIR, '.desktop-onboarded');
-  const onboarding = !fs.existsSync(marker) && !fs.existsSync(path.join(DATA_DIR, 'byok.json'));
-  onboardingLaunch = onboarding;
-  mainWindow.loadURL(`http://127.0.0.1:${nextPort}/dashboard${onboarding ? '?onboarding=1' : ''}`);
+  onboardingLaunch = !fs.existsSync(marker);
+  const guide = createGuideState(DATA_DIR);
+  const showGuide = guide.shouldShow();
+  mainWindow.loadURL(`http://127.0.0.1:${nextPort}/dashboard${showGuide ? '?onboarding=1' : ''}`);
   try { fs.writeFileSync(marker, new Date().toISOString()); } catch { /* 只影响下次是否再弹 */ }
+  if (showGuide) { try { guide.markShown(); } catch { /* 写不进去就下次启动再给一次 */ } }
   if (process.env.MATHMOVER_DEVTOOLS === '1') mainWindow.webContents.openDevTools({ mode: 'detach' });
 }
 

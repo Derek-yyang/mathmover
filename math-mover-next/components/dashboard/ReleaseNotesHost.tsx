@@ -40,17 +40,26 @@ export function ReleaseNotesHost() {
   useEffect(() => {
     if (!pending || busy) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // 别的弹窗开着、使用引导还在准备、或绘图示例进行中时先不弹，避免打断。
+    const blocked = () => !!document.querySelector('[data-mm-modal-overlay], [data-mm-guide-pending]')
+      || document.body.classList.contains('mm-drawing-tour');
     const schedule = () => {
-      if (document.querySelector('[data-mm-modal-overlay]')) {
+      if (blocked()) {
         clearTimeout(timer);
         timer = undefined;
         return;
       }
       if (timer !== undefined) return;
-      timer = setTimeout(() => { setPending(false); setOpen(true); }, 800);
+      timer = setTimeout(() => {
+        timer = undefined;
+        // 等待期间又出现了弹窗或示例引导：这次不弹，等页面下一次变化再排。
+        if (blocked()) return;
+        setPending(false);
+        setOpen(true);
+      }, 800);
     };
     const observer = new MutationObserver(schedule);
-    observer.observe(document.body, { subtree: true, childList: true });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     schedule();
     return () => { observer.disconnect(); clearTimeout(timer); };
   }, [pending, busy]);

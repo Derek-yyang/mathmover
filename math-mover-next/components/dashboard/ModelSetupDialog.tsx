@@ -26,9 +26,25 @@ type SetupError = { message: string; field?: ByokSetupError['field'] };
 type Draft = { baseUrl: string; apiFormat: ApiFormat; apiKey: string; model: string; providerId: string };
 const emptyDraft: Draft = { providerId: '', apiFormat: DEFAULT_API_FORMAT, baseUrl: '', apiKey: '', model: '' };
 
-export default function ModelSetupDialog({ welcome, onClose, onTryDrawing }: {
-  welcome: boolean; onClose: () => void; onTryDrawing: () => void;
+export default function ModelSetupDialog({ welcome, onClose, onReady, onTryDrawing }: {
+  welcome: boolean; onClose: () => void; onReady?: () => void; onTryDrawing: () => void;
 }) {
+  // 欢迎页要区分「模型已配置好」和「还没配置」。Agent 检测冷启动可能要二十多秒，
+  // 所以这里直接读本机记录：选过第三方 Agent，或保存过模型 API，都算已配置。
+  const [configured, setConfigured] = useState<boolean | null>(welcome ? null : false);
+  useEffect(() => {
+    if (!welcome) return;
+    let active = true;
+    const settle = (value: boolean) => { if (active) setConfigured(value); };
+    const agent = (() => { try { return localStorage.getItem('mm.agentId'); } catch { return null; } })();
+    if (agent && agent !== 'byok') { settle(true); return; }
+    void fetchByokConfig()
+      .then(view => settle(!!view.baseUrl.trim() && !!view.model.trim()))
+      .catch(() => settle(false));
+    return () => { active = false; };
+  }, [welcome]);
+  // 读完配置、弹窗真正出现后告诉宿主一声。
+  useEffect(() => { if (configured !== null) onReady?.(); }, [configured, onReady]);
   const [step, setStep] = useState<Step>(welcome ? 'welcome' : 'api');
   const [completion, setCompletion] = useState<Completion>();
   const reopenHintId = useId();
@@ -44,6 +60,7 @@ export default function ModelSetupDialog({ welcome, onClose, onTryDrawing }: {
     : step === 'local' ? '选择已经安装的 Agent。登录和模型配置由它自己的程序管理。'
     : `当前使用 ${completion?.name ?? ''}。可以打开绘图示例，了解工作台的基本操作。`;
 
+  if (configured === null) return null;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent showCloseButton={false}
       onOpenAutoFocus={event => {
@@ -62,14 +79,16 @@ export default function ModelSetupDialog({ welcome, onClose, onTryDrawing }: {
           初始配置与基本使用
         </DialogTitle>
         <DialogDescription className="mt-2.5 text-sm leading-6 text-[var(--mm-text-stone-600)]">
-          配置模型后，可将题目转换为可编辑的图形课件。
+          {configured ? '模型已配置好，可以直接打开绘图示例，了解工作台的基本操作。' : '配置模型后，可将题目转换为可编辑的图形课件。'}
         </DialogDescription>
         <ol aria-label="引导步骤" className="mt-6 space-y-3.5">
           <li className="flex items-start gap-3">
-            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--mm-bg-stone-100)] text-xs font-semibold" aria-hidden>1</span>
+            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--mm-bg-stone-100)] text-xs font-semibold" aria-hidden>
+              {configured ? <Check size={14} className="text-[var(--mm-text-emerald-700)]" /> : '1'}
+            </span>
             <div>
               <p className="text-sm font-semibold">配置模型</p>
-              <p className="mt-0.5 text-xs leading-5 text-[var(--mm-text-stone-600)]">连接模型 API，或启用已安装的 Agent。</p>
+              <p className="mt-0.5 text-xs leading-5 text-[var(--mm-text-stone-600)]">{configured ? '已完成，可随时在设置中调整。' : '连接模型 API，或启用已安装的 Agent。'}</p>
             </div>
           </li>
           <li className="flex items-start gap-3">
@@ -81,8 +100,10 @@ export default function ModelSetupDialog({ welcome, onClose, onTryDrawing }: {
           </li>
         </ol>
         <div className="mt-7 flex flex-wrap items-center gap-2">
-          <SettingsButton className="h-10 px-4" variant="default" onClick={() => setStep('api')}>开始配置 <ArrowRight size={16} aria-hidden /></SettingsButton>
-          <SettingsButton className="h-10 px-4" aria-describedby={reopenHintId} onClick={onClose}>稍后配置</SettingsButton>
+          {configured
+            ? <SettingsButton className="h-10 px-4" variant="default" onClick={onTryDrawing}>打开绘图示例 <ArrowRight size={16} aria-hidden /></SettingsButton>
+            : <SettingsButton className="h-10 px-4" variant="default" onClick={() => setStep('api')}>开始配置 <ArrowRight size={16} aria-hidden /></SettingsButton>}
+          <SettingsButton className="h-10 px-4" aria-describedby={reopenHintId} onClick={onClose}>{configured ? '稍后' : '稍后配置'}</SettingsButton>
         </div>
         <p id={reopenHintId} className="mt-2 text-xs leading-5 text-[var(--mm-text-stone-600)]">
           可在「设置 → 帮助与快捷键」中选择「打开使用引导」。

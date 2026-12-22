@@ -18,6 +18,14 @@ export function useFirstDrawingTour({ enabled, workspace, api, readyToSend, runn
     if (enabled) setStage(current => current === 'compose' ? 'waiting' : current);
   }, [enabled]);
 
+  // 绘图示例进行中：让更新说明之类的弹窗先别插进来，示例完成或关闭后再放行。
+  // 只有正在进行示例的工作区才标记；别的（已切走的）工作区卸载时不能把标记抹掉。
+  useEffect(() => {
+    if (!enabled || (stage !== 'compose' && stage !== 'waiting')) return;
+    document.body.classList.add('mm-drawing-tour');
+    return () => document.body.classList.remove('mm-drawing-tour');
+  }, [enabled, stage]);
+
   useEffect(() => {
     if (!enabled || stage === 'completed' || stage === 'closed' || running) return;
     const composing = stage === 'compose';
