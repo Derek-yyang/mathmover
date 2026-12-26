@@ -16,6 +16,12 @@ Vercel 项目根目录：`math-mover-next/online`。
 - `MATHMOVER_ONLINE_MODEL`
 - `MATHMOVER_ONLINE_API_FORMAT`（`openai-chat` / `openai-responses` / `anthropic` / `gemini`）
 - `BLOB_READ_WRITE_TOKEN`（仅用于一次生成期间的题图和画板截图）
+- `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`（或 `KV_REST_API_URL` / `KV_REST_API_TOKEN`）：默认模型免费体验的每日/每周/每月配额计数（Upstash Redis REST，免费层即可）。未配置时默认模型不开放，自带模型不受影响。
+- `MATHMOVER_ONLINE_DAILY_RUNS`（可选，默认 `3`）：每个 IP 每天可用默认模型免费生成的次数。
+- `MATHMOVER_ONLINE_WEEKLY_RUNS`（可选，默认 `10`）：每个 IP 每个自然周（北京时间周一 0 点重置）的次数。
+- `MATHMOVER_ONLINE_MONTHLY_RUNS`（可选，默认 `30`）：每个 IP 每个自然月（北京时间 1 号 0 点重置）的次数。
+- `MATHMOVER_ONLINE_GLOBAL_DAILY_RUNS`（可选，默认 `30`）：全站所有 IP 合计每天的次数上限。
+- `MATHMOVER_ONLINE_GLOBAL_MONTHLY_RUNS`（可选，默认 `300`）：全站所有 IP 合计每自然月的次数上限。
 
 服务端环境变量是体验版的默认模型。体验者也可以在输入框的模型菜单中选择“使用自己的模型”，临时填写 API 格式、API 地址、模型 ID 和 Key。自定义配置只存在 React 页面内存，不写 localStorage、课件、对话历史或服务端存储；刷新或关闭页面后清除。发送时自定义 Key 只随本次 WebSocket 请求进入对应函数进程，并在运行结束后随临时目录释放。
 
@@ -34,6 +40,20 @@ OpenCode Console 的 `*-free` 模型是例外：免费层要求请求由 OpenCod
 `GET /api/run` 提供无密钥的就绪信息；WebSocket `probe` 只检验云端与页面画板的双向连接。生成必须有模型配置。不可将健康检查通过描述为真实模型生成通过。
 
 本地 WebSocket 集成验证需使用 Vercel CLI 54.14.2 或更新版本的 `vercel dev`。普通 `next dev` 不提供该升级接口。
+
+## 免费体验配额
+
+使用服务端默认模型（请求不带 `provider`）的生成同时受按 IP 和全站两层限次，均按北京时间：
+
+| 窗口 | 每个 IP | 全站合计 |
+| --- | --- | --- |
+| 每天（0 点重置） | `MATHMOVER_ONLINE_DAILY_RUNS`，默认 3 | `MATHMOVER_ONLINE_GLOBAL_DAILY_RUNS`，默认 30 |
+| 自然周（周一 0 点重置） | `MATHMOVER_ONLINE_WEEKLY_RUNS`，默认 10 | — |
+| 自然月（1 号 0 点重置） | `MATHMOVER_ONLINE_MONTHLY_RUNS`，默认 30 | `MATHMOVER_ONLINE_GLOBAL_MONTHLY_RUNS`，默认 300 |
+
+自带模型的生成不占免费次数。IP 依次取自 `X-Vercel-Forwarded-For`、`CF-Connecting-IP`、`X-Real-IP`、`X-Forwarded-For` 的首个地址。五个窗口由一段 Redis Lua 脚本在同一次 `EVAL` 里一起检查：全部还有余量才一起 `INCR` 并设置 TTL；任一窗口已满就整次拒绝，不会扣减任何窗口。计数在 WebSocket `start` 通过输入校验之后、启动 OpenCode 之前进行，所以开始生成后失败或取消也会计一次，非法请求不计。提示文案会指明是哪个窗口用完（今日 / 本周 / 本月 / 全站）。
+
+计数存在 Upstash Redis REST，键按窗口和周期分桶并带 TTL，按 IP 的键只保存 IP 的 SHA-256 摘要，全站键不含访客身份。未配置存储或访问失败时默认模型会被拒绝（fail closed），不会退化成无限量免费体验。在 Vercel 项目的 Marketplace 中添加 Upstash for Redis（免费层）并连接项目后，环境变量会自动注入，重新部署即可生效。全站默认值可按 Vercel Observability 里每次生成的平均 Active CPU 调整。
 
 ## 本地测试
 

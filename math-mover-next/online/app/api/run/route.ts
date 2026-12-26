@@ -1,7 +1,8 @@
 import { upgradeWebSocketCompat } from '../../../server/vercel-websocket';
 import { CanvasChannel, type Socket } from '../../../server/channel';
-import { runOnline, probeOnlineRuntime, type RunInput } from '../../../server/run';
+import { runOnline, probeOnlineRuntime, validateRun, type RunInput } from '../../../server/run';
 import { publicConfig } from '../../../server/config';
+import { clientIpFromHeaders, consumeFreeRun, freeRunQuotaMessage } from '../../../server/quota';
 import { redactAgentError } from '@/lib/agent-diagnostics';
 
 export const runtime = 'nodejs';
@@ -14,6 +15,7 @@ export async function GET(req: Request) {
   let sameOrigin = false;
   try { sameOrigin = Boolean(origin && new URL(origin).host === new URL(req.url).host); } catch { /* Invalid origins are rejected. */ }
   if (!sameOrigin) return new Response('只接受工作台同源请求。', { status: 403 });
+  const clientIp = clientIpFromHeaders(req.headers);
   return upgradeWebSocketCompat(ws => {
     const channel = new CanvasChannel(ws as unknown as Socket);
     const controller = new AbortController();
@@ -29,9 +31,18 @@ export async function GET(req: Request) {
       if (message.type === 'cancel') { controller.abort(); return; }
       if (started) { ws.close(1008, 'one run per connection'); return; }
       started = true; clearTimeout(idle);
+      // 默认模型的免费体验受按 IP 与全站配额限制；自带模型（provider）不占免费次数。
+      const startRun = async () => {
+        validateRun(message);
+        if (message.provider === undefined) {
+          const quota = await consumeFreeRun({ ip: clientIp });
+          if (!quota.allowed) throw new Error(freeRunQuotaMessage(quota));
+        }
+        await runOnline(channel, message, controller.signal);
+      };
       const task = message.type === 'probe'
         ? Promise.all([channel.call('ping'), probeOnlineRuntime()]).then(([result, runtime]) => channel.send({ type: 'probe-result', ok: result === true, ...runtime }))
-        : message.type === 'start' ? runOnline(channel, message, controller.signal)
+        : message.type === 'start' ? startRun()
           : Promise.reject(new Error('未知请求。'));
       void task.catch(error => {
         if (!controller.signal.aborted) channel.send({ type: 'event', event: { kind: 'error', message: redactAgentError(error instanceof Error ? error.message : '生成服务异常。') } });
