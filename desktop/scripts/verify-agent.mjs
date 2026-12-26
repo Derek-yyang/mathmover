@@ -176,7 +176,8 @@ try {
     ['密钥以 Bearer 发出', chatHits.every((s) => s.auth === `Bearer ${API_KEY}`)],
     ['第二轮带上了第一轮用户消息', secondText.includes('第一句话')],
     ['第二轮带上了第一轮助手回复', secondText.includes('MOCK-OK')],
-    ['原生会话保存在 MathMover 独立目录', fs.existsSync(path.join(dataDir, 'runtime', 'opencode', 'data', 'opencode', 'opencode.db'))],
+    ['原生会话保存在 MathMover 的 OpenCode v2 独立目录', fs.existsSync(path.join(dataDir, 'runtime', 'opencode-v2', 'data', 'opencode', 'opencode.db'))],
+    ['全新安装不创建旧版会话目录', !fs.existsSync(path.join(dataDir, 'runtime', 'opencode'))],
     ['MCP 配置与 dsh patch 落在数据目录', fs.existsSync(path.join(dataDir, 'mcp', 'runtime-mcp.json')) && fs.existsSync(path.join(dataDir, 'mcp', 'dsh-mathmover.patch.yml'))],
     ['界面没有脚本错误', errors.length === 0],
   ];

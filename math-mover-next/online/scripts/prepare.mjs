@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { openCodePluginDependencyDirectories } from '../../../packages/agent-runtime/src/opencode-plugin-dependencies.ts';
+import { bundledBinary, version } from './opencode.mjs';
+import { packOpenCode } from './pack-opencode.mjs';
 
 const frontend = path.resolve(import.meta.dirname, '../..');
 const online = path.join(frontend, 'online');
 const root = path.dirname(frontend);
 fs.mkdirSync(path.join(online, 'runtime'), { recursive: true });
-fs.writeFileSync(path.join(online, 'runtime-trace.json'), JSON.stringify(openCodePluginDependencyDirectories().map(directory => `${path.relative(online, directory).replaceAll(path.sep, '/')}/**/*`)));
+const binary = bundledBinary(frontend);
+if (!binary) throw new Error(`缺少 OpenCode ${process.platform}/${process.arch} v${version} 二进制。`);
+await packOpenCode(binary, path.join(online, 'runtime'));
 await build({ entryPoints: [path.join(root, 'packages/daemon/src/mcp-stdio.ts')],
   outfile: path.join(online, 'runtime/mcp.cjs'), bundle: true, platform: 'node', format: 'cjs', target: 'node24',
   // Asset root is supplied by the run. import.meta is never used for root discovery here.

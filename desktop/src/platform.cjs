@@ -1,13 +1,26 @@
 const path = require('node:path');
+const fs = require('node:fs');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 
 /** Node、Next 的原生依赖和 OpenCode 必须与构建机同架构，不能只改 Electron 的 --arch。 */
-function opencodePackages(entries, platform, arch) {
-  const system = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'darwin' : platform;
-  const base = `opencode-${system}-${arch}`;
-  return entries.filter(name => name === base || name === `${base}-baseline`)
-    .sort((a, b) => Number(a.endsWith('-baseline')) - Number(b.endsWith('-baseline')));
+function opencodeBinary(platform, arch) {
+  const system = platform === 'win32' ? 'windows' : platform;
+  return path.join('@opencode', `cli-${system}-${arch}`, 'bin', platform === 'win32' ? 'opencode.exe' : 'opencode');
+}
+
+/** 只复制当前平台的原生文件，不复制 npm 包装器、其它 CPU 构建或插件。 */
+function stageOpenCode(modules, build) {
+  const source = path.join(modules, opencodeBinary(process.platform, process.arch));
+  const dest = path.join(build, 'bin', path.basename(source));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(source, dest);
+  if (process.platform !== 'win32') fs.chmodSync(dest, 0o755);
+  const copies = fs.readdirSync(build, { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory() && /^opencode(?:\.exe)?$/i.test(entry.name))
+    .map(entry => path.join(entry.parentPath, entry.name));
+  if (copies.length !== 1 || copies[0] !== dest) throw new Error(`OpenCode 必须只有一份：${copies.join('、')}`);
+  return dest;
 }
 
 function macPath({ nodeDir, shellPath = '', inheritedPath = '', home = os.homedir() }) {
@@ -43,4 +56,4 @@ async function restoreMacPath(nodeDir, log) {
   process.env.PATH = macPath({ nodeDir, shellPath, inheritedPath: process.env.PATH });
 }
 
-module.exports = { opencodePackages, macPath, restoreMacPath };
+module.exports = { opencodeBinary, stageOpenCode, macPath, restoreMacPath };

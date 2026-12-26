@@ -41,7 +41,7 @@ export type AgentEvent =
   | { kind: 'title'; title: string }
   | { kind: 'usage'; inputTokens?: number; outputTokens?: number }
   | { kind: 'done'; resultText?: string; sessionId?: string; status?: 'completed' | 'cancelled' }
-  | { kind: 'error'; message: string; code?: 'quota_exhausted' }
+  | { kind: 'error'; message: string; code?: 'quota_exhausted'; terminalReason?: 'empty-response' | 'output-limit' }
   | { kind: 'raw'; line: string };
 
 /**
@@ -211,7 +211,7 @@ export interface RuntimeDefinition {
     extraArgs?: string[];
     /**
      * 本次的工作目录（= spawn 的 cwd，未设时 runAgent 用 process.cwd()）。
-     * 只有需要把它写进 argv 的定义才用（opencode 的 `--dir`：它不认进程 cwd）。
+     * CLI 默认可从子进程 cwd 获取该路径。
      */
     cwd?: string;
     /** 已落盘的图片文件路径（codex `-i` 用）；claude 的图走 formatStdinInput，忽略此项 */
@@ -225,7 +225,7 @@ export interface RuntimeDefinition {
     /**
      * 推理档位（来源是各家自己的档位清单，见 RuntimeReasoningOption）。
      * 不设 = 不传，让 agent 用自己的配置默认。翻译各走各家：
-     * claude `--effort` / codex `-c model_reasoning_effort=…` / dsh 走 execute 帧。
+     * claude `--effort` / codex `-c model_reasoning_effort=…` / opencode `#variant` / dsh 走 execute 帧。
      */
     reasoningEffort?: string;
   }): string[];
@@ -302,7 +302,7 @@ export interface RuntimeDefinition {
    * 图片落盘到**本次工作目录**（`runAgent` 的 opts.cwd）而不是系统临时目录。
    *
    * 有的 CLI 有项目边界：工作区外的文件会被它自己的策略拒（opencode 就是——
-   * 附件路径必须落在 `--dir` 指的那棵树里）。默认不设 = 落系统临时目录，
+   * 附件路径必须落在 cwd 指的那棵树里）。默认不设 = 落系统临时目录，
    * 三条既有 CLI 的行为不变。
    */
   imageMaterializeInCwd?: boolean;
@@ -1148,18 +1148,12 @@ export const dsh: RuntimeDefinition = {
  * BYOK 进程内循环（`byok.ts`）。形态与三条本机 CLI 完全一致：spawn + MCP + 事件归一，
  * 所以它只是**第四个定义**，不是又一条特例通路。
  *
- * 调用形态（2026-10-18 在 1.19.3 上逐条实测）：
- *   opencode run --format json --dir <工作区> --dangerously-skip-permissions \
- *            -m mathmover-byok/<模型> [--file=<图> …]     ← prompt 走 stdin
+ * OpenCode v2.6.7 从 spawn 的 cwd 读取工作区，prompt 走 stdin。
+ *   opencode run --format json --standalone --auto \
+ *            -m mathmover-byok/<模型>[#档位] [--file=<图> …]
  *
- * 几条实测结论（都写进下面的定义里了，别再猜）：
- * - **`--dir` 必传**：OpenCode 不认进程 cwd，会向上找 git root 当 worktree。
- *   漏了它交付物会静默写进仓库根（对齐 OpenDesign 的血泪注释）。
- * - **`--dangerously-skip-permissions` 不在 `run --help` 里但能传**（该版本 yargs
- *   不 strict，未知旗标静默吞掉）——所以**不能**拿 help 探测当门禁，只能无条件传。
- *   实测它的真实作用只是「没人应答的询问直接放行」；文件写入在 headless 下本来就
- *   自动放行（不带它也能写），而它**绕不过**配置里显式的 deny（见 opencode-config.ts
- *   的 `permission.bash`）——两者可以并存。
+ * - `--standalone` 为每轮使用独立服务，防止共享后台服务复用其他轮的环境和密钥。
+ * - `--auto` 放行非交互式询问，仍遵守配置里的显式 deny。
  * - **会话是 capture-style**：`sessionID` 顶在**每一个**事件的顶层，首轮从
  *   `step_start` 就带出来；续接用 `-s <id>`，实测回程 sessionID 与传入的完全相同。
  * - CLI 原生 `text` 只在段落完成后发出。随运行加载的插件转发公开文本增量，
@@ -1169,14 +1163,11 @@ export const dsh: RuntimeDefinition = {
 export const opencode: RuntimeDefinition = {
   id: 'opencode',
   displayName: '内置 Agent（OpenCode）',
-  // 自带分发的可执行名；用户 PATH 上自己装的 `opencode` 只作兜底。
-  executable: 'opencode-cli',
-  fallbackBins: ['opencode'],
+  executable: 'opencode',
   probeArgs: ['--version'],
-  // 实测 1.19.3；1.x 线内不逐一警告（旗标漂移由 fail-closed 兜底）。
   versionPolicy: {
-    supportedVersions: ['1.19.3'],
-    supportedVersionPattern: /^1\./,
+    supportedVersions: ['2.6.7'],
+    supportedVersionPattern: /^2\./,
     requireVersion: true,
     parse: extractSemverish,
   },
@@ -1193,25 +1184,12 @@ export const opencode: RuntimeDefinition = {
   // 模型由 MathMover 的 BYOK 配置给出，不列清单、不探目录（不留手填入口，同 codex）
   fallbackModels: [DEFAULT_MODEL_OPTION],
   createLineParser: () => createOpenCodeStreamParser(opencode.parseLine),
-  buildArgs({ resumeSessionId, imagePaths = [], extraArgs = [], model, reasoningEffort, cwd }) {
-    const args = [
-      'run',
-      '--format', 'json',
-      // 工作区：不传它 OpenCode 会把最近的 git root 当 worktree（静默写错地方）。
-      // 用 spawn 的 cwd 同一个值，两者永远一致。
-      '--dir', cwd ?? process.cwd(),
-      // 版本已钉死；这个旗标不在 --help 里（见定义头），所以无条件传、不做能力探测。
-      '--dangerously-skip-permissions',
-    ];
-    // `-m` 收 `provider/model`：我们的自定义 provider 见 opencode-config.ts
-    if (model) args.push('-m', opencodeModelId(model));
-    // 推理档位：值必须是那次配置里**声明过的 variant**（见 opencode-config.ts 的
-    // `reasoningLevels` → `variants`）。没声明就传 = 被静默忽略，不报错也不生效。
-    if (reasoningEffort) args.push('--variant', reasoningEffort);
+  buildArgs({ resumeSessionId, imagePaths = [], extraArgs = [], model, reasoningEffort }) {
+    const args = ['run', '--format', 'json', '--standalone', '--auto'];
+    if (model) args.push('-m', opencodeModelId(model, reasoningEffort));
     if (resumeSessionId) args.push('-s', resumeSessionId);
     args.push(...extraArgs);
-    // 附件放最后：`-f/--file` 是 yargs 数组、会贪婪吞后续非旗标 token，
-    // 用等号形式 + 放到末尾，配上「prompt 走 stdin」就没有位置参数可吞。
+    // 每个附件单独传一个 --file，prompt 走 stdin。
     for (const p of imagePaths) args.push(`--file=${p}`);
     return args;
   },
@@ -1223,9 +1201,9 @@ export const opencode: RuntimeDefinition = {
       ? e.part as Record<string, unknown>
       : {};
 
-    // Public OpenCode plugin events omitted by its normal JSON CLI output.
-    if (type === 'mathmover_status') {
-      const status = pick(e, 'status');
+    // v2 emits retry deadlines directly. The plugin still signals when waiting ends.
+    if (type === 'retry' || type === 'mathmover_status') {
+      const status = type === 'retry' ? e : pick(e, 'status');
       const sessionId = pick(e, 'sessionID');
       if (typeof sessionId !== 'string' || !sessionId) return null;
       const events: AgentEvent[] = [{ kind: 'session', sessionId }];
@@ -1234,12 +1212,14 @@ export const opencode: RuntimeDefinition = {
       } else if (pick(status, 'type') === 'busy') {
         events.push({ kind: 'retry', retryAt: null });
       } else if (pick(status, 'type') === 'retry') {
-        const next = pick(status, 'next');
+        const next = type === 'retry' ? e.nextRetryAt : pick(status, 'next');
         const attempt = pick(status, 'attempt');
         if (typeof next !== 'number' || !Number.isFinite(next) || next <= 0 ||
             typeof attempt !== 'number' || !Number.isInteger(attempt) || attempt < 1) return null;
-        events.push({ kind: 'retry', retryAt: next, attempt,
-          reason: pick(status, 'reason') === 'rate_limit' ? 'rate_limit' : 'unavailable' });
+        const rateLimited = type === 'retry'
+          ? pick(e, 'error', 'status') === 429 || pick(e, 'error', 'type') === 'provider.rate-limit'
+          : pick(status, 'reason') === 'rate_limit';
+        events.push({ kind: 'retry', retryAt: next, attempt, reason: rateLimited ? 'rate_limit' : 'unavailable' });
       } else return null;
       return events;
     }
@@ -1259,9 +1239,9 @@ export const opencode: RuntimeDefinition = {
     }
 
     // 工具：调用与结果在**同一个事件**里（完成时才发），一次给两条。
-    // callID 是稳定键——前端按它去重/更新，所以缺了它退回 part.id 而不是空串。
+    // v2 的 part.id 对应工具调用，part.partID 标识事件片段。
     if (type === 'tool_use') {
-      const callId = String(pick(part, 'callID') ?? pick(part, 'id') ?? '');
+      const callId = String(pick(part, 'callID') ?? pick(part, 'id') ?? pick(part, 'partID') ?? '');
       const st = (part.state && typeof part.state === 'object' && !Array.isArray(part.state))
         ? part.state as Record<string, unknown>
         : {};
@@ -1297,11 +1277,18 @@ export const opencode: RuntimeDefinition = {
       };
     }
 
-    // 错误帧：opencode 出错也**退出码 0**，不认它就等于把失败当成功收场
+    // v2 原生错误形如 {type, message}，同时保留 data.message 的解析。
     if (type === 'error') {
       const err = pick(e, 'error');
+      const failure = pick(err, 'type');
+      if (failure === 'empty-response' || failure === 'output-limit') {
+        return { kind: 'error', terminalReason: failure, message: failure === 'output-limit'
+          ? '模型续接后仍达到输出长度限制，请分步提出要求。'
+          : '模型续接后仍未返回内容，请检查画板后重试或切换模型。' };
+      }
       const msg = pick(err, 'data', 'message') ?? pick(err, 'message') ?? pick(e, 'message') ?? err;
-      if (/FreeUsageLimitError|GoUsageLimitError|insufficient_quota|quota[_ ]exceeded|insufficient (?:credits?|balance)/i.test(JSON.stringify(err) ?? '')) {
+      if (pick(err, 'type') === 'provider.quota' ||
+          /FreeUsageLimitError|GoUsageLimitError|free_tier_limit|account_rate_limit|insufficient_quota|quota[_ .-](?:exceeded|exhausted)|insufficient (?:credits?|balance)/i.test(JSON.stringify(err) ?? '')) {
         return { kind: 'error', code: 'quota_exhausted', message: '模型服务的可用额度已用尽。' };
       }
       return { kind: 'error', message: String(msg ?? 'opencode 运行失败') };

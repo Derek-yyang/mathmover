@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent } =
+const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, createOpenCodeEnvironment } =
   await import(`file:///${REPO.replace(/\\/g, '/')}/packages/agent-runtime/src/index.ts`);
 
 if (!resolveRuntimeTarget(opencode)) {
@@ -49,7 +49,7 @@ async function turn(prompt, resumeSessionId) {
     cwd: SANDBOX,
     resumeSessionId,
     extraArgs: ['--model', MODEL],
-    env: { OPENCODE_CONFIG_CONTENT: config },
+    env: { ...createOpenCodeEnvironment(SANDBOX), OPENCODE_CONFIG_CONTENT: config },
     inactivityTimeoutMs: 120_000,
     firstOutputTimeoutMs: 120_000,
     onEvent: (e) => {

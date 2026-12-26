@@ -100,6 +100,17 @@ it('hashes the IP into period-scoped counter keys and keeps global keys identity
   expect(quotaCounterKey('global-day', '2026-12-22')).toBe('mathmover:online:free-runs:global-day:2026-12-22');
 });
 
+it('never consumes production counters during Preview runs on the same Redis store', () => {
+  try {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    const rules = () => buildQuotaRules('203.0.113.30', at('2026-12-22T04:00:00.000Z'), LIMITS);
+    const production = rules();
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    const preview = rules();
+    expect(preview.every((rule, i) => rule.key === production[i].key.replace('mathmover:online:', 'mathmover:preview:'))).toBe(true);
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it('builds five windows with the right limits, resets and TTLs', () => {
   const rules = buildQuotaRules('203.0.113.30', at('2026-12-22T04:00:00.000Z'), LIMITS);
   expect(rules.map(rule => rule.id)).toEqual(['ip-day', 'ip-week', 'ip-month', 'global-day', 'global-month']);

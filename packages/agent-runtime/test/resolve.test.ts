@@ -161,6 +161,14 @@ describe('resolveRuntimeTarget — *_BIN 显式覆盖（对齐 OpenDesign 的 AG
     setEnv('CLAUDE_BIN', path.join(os.tmpdir(), 'mm-no-such-bin-xyz'));
     expect(resolveRuntimeTarget({ id: 'claude-code', executable: 'pathcli' })).toBeNull();
   });
+
+  it('OPENCODE_BIN 覆盖优先于内置 v2 平台包', () => {
+    const dir = fakeBin({ 'opencode-override.exe': '' });
+    const override = path.join(dir, 'opencode-override.exe');
+    setEnv('OPENCODE_BIN', override);
+    const target = resolveRuntimeTarget({ id: 'opencode', executable: 'opencode' });
+    expect(target?.command).toBe(override);
+  });
 });
 
 describe('resolveRuntimeTarget — 自带二进制（opencode 作为依赖装进 node_modules）', () => {
@@ -184,45 +192,50 @@ describe('resolveRuntimeTarget — 自带二进制（opencode 作为依赖装进
     return root;
   }
 
+  const system = IS_WIN ? 'windows' : process.platform;
+  const v2Package = `@opencode/cli-${system}-${process.arch}`;
+  const binaryName = process.platform === 'win32' ? 'opencode.exe' : 'opencode';
+
   it('命中平台包里的二进制（不经 PATH）', () => {
-    const root = fakeTree({ 'opencode-windows-x64': [path.join('bin', 'opencode.exe')] });
+    const root = fakeTree({ [v2Package]: [path.join('bin', binaryName)] });
     const target = resolveRuntimeTarget({ id: 'opencode', executable: 'mm-not-here-abc', fallbackBins: ['mm-not-here-def'] });
     expect(target).not.toBeNull();
-    expect(target!.command).toBe(path.join(root, 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe'));
+    expect(target!.command).toBe(path.join(root, 'node_modules', v2Package, 'bin', binaryName));
     expect(target!.prefixArgs).toEqual([]);
   });
 
   it('从仓库根目录也能找到独立安装的前端二进制', () => {
     const root = fakeTree({});
     const frontend = path.join(root, 'math-mover-next');
-    const binary = path.join(frontend, 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe');
+    const binary = path.join(frontend, 'node_modules', v2Package, 'bin', binaryName);
     fs.mkdirSync(path.dirname(binary), { recursive: true });
     fs.writeFileSync(path.join(frontend, 'package.json'), '{}');
     fs.writeFileSync(binary, '');
     expect(resolveRuntimeTarget({ id: 'opencode', executable: 'opencode' })?.command).toBe(binary);
   });
 
-  it('跳过包装包 opencode-ai 的启动壳（那是 postinstall 才成形的，跳过脚本就成了报错壳）', () => {
-    const root = fakeTree({
-      'opencode-ai': [path.join('bin', 'opencode.exe')],
-      'opencode-windows-x64': [path.join('bin', 'opencode.exe')],
+  it('忽略 v1 包、错误架构及 PATH 上的同名命令', () => {
+    fakeTree({
+      'opencode-ai': [path.join('bin', binaryName)],
+      [`opencode-${system}-${process.arch}`]: [path.join('bin', binaryName)],
+      [`@opencode/cli-${system}-wrongarch`]: [path.join('bin', binaryName)],
     });
-    const target = resolveRuntimeTarget({ id: 'opencode', executable: 'mm-not-here-abc', fallbackBins: ['mm-not-here-def'] });
-    expect(target!.command).not.toContain(`opencode-ai${path.sep}`);
-    expect(target!.command).toBe(path.join(root, 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe'));
+    fakeBin({ [binaryName]: '' });
+    const target = resolveRuntimeTarget({ id: 'opencode', executable: 'opencode' });
+    expect(target).toBeNull();
   });
 
-  it('baseline 构建让位给正式构建（readdir 顺序不保证，不能看运气）', () => {
+  it('忽略 v1 baseline 包，即使它与 v2 包并存', () => {
     const root = fakeTree({
       'opencode-windows-x64-baseline': [path.join('bin', 'opencode.exe')],
-      'opencode-windows-x64': [path.join('bin', 'opencode.exe')],
+      [v2Package]: [path.join('bin', binaryName)],
     });
     const target = resolveRuntimeTarget({ id: 'opencode', executable: 'mm-not-here-abc', fallbackBins: ['mm-not-here-def'] });
-    expect(target!.command).toBe(path.join(root, 'node_modules', 'opencode-windows-x64', 'bin', 'opencode.exe'));
+    expect(target!.command).toBe(path.join(root, 'node_modules', v2Package, 'bin', binaryName));
   });
 
   it('只有别的 runtime 才走 PATH：这三条 CLI 不受影响', () => {
-    fakeTree({ 'opencode-windows-x64': [path.join('bin', 'opencode.exe')] });
+    fakeTree({ [v2Package]: [path.join('bin', binaryName)] });
     // 树里有 opencode，但 claude-code 的解析不该去看它
     expect(resolveRuntimeTarget({ id: 'claude-code', executable: 'mm-not-here-abc', fallbackBins: ['mm-not-here-def'] })).toBeNull();
   });

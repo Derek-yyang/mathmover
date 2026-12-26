@@ -26,7 +26,7 @@ it('reserves the larger output budget for the hosted OpenCode Flash Free endpoin
   const provider = { apiFormat: 'openai-chat', model: 'deepseek-v4.1-flash-free', apiKey: '', baseUrl: 'https://opencode.ai/zen/v1' } as const;
   const budget = (cfg: Parameters<typeof hostedOutputLimit>[0], isDefault: boolean) => {
     const config = JSON.parse(buildOpenCodeConfigContent({ provider: cfg, outputTokenLimit: hostedOutputLimit(cfg, isDefault) })!);
-    return config.provider[OPENCODE_BYOK_PROVIDER_ID].models[cfg.model].limit;
+    return config.providers[OPENCODE_BYOK_PROVIDER_ID].models[cfg.model].limit;
   };
   expect(budget(provider, true)).toEqual({ context: 200000, output: 32000 });
   expect(budget({ ...provider, baseUrl: 'https://opencode.ai/inference/openai/v1' }, true).output).toBe(32000);
@@ -48,8 +48,8 @@ it.each(['normal', 'tool-recovery', 'unapplied'] as const)('runs bundled OpenCod
     const applyTool = body.tools?.find((t: any) => t.function.name.endsWith('ggb_apply'))?.function.name;
     let tool: { name: string; arguments: string } | undefined;
     const failures = scenario === 'tool-recovery' ? 2 : 0;
-    if (applyTool && step < failures) { step++; tool = { name: 'read', arguments: JSON.stringify({ filePath: `${draft}.missing${step}` }) }; }
-    else if (applyTool && step === failures) { step++; tool = { name: 'write', arguments: JSON.stringify({ filePath: draft, content: 'E: x^2/9+y^2/4=1\nP=Point(E)\n' }) }; }
+    if (applyTool && step < failures) { step++; tool = { name: 'read', arguments: JSON.stringify({ path: `${draft}.missing${step}` }) }; }
+    else if (applyTool && step === failures) { step++; tool = { name: 'write', arguments: JSON.stringify({ path: draft, content: 'E: x^2/9+y^2/4=1\nP=Point(E)\n' }) }; }
     else if (applyTool && step === failures + 1 && scenario !== 'unapplied') { step++; tool = { name: applyTool, arguments: '{}' }; }
     const message = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${step}`, type: 'function', function: tool }] }
       : { role: 'assistant', content: scenario === 'unapplied' ? '' : '<mm-title>椭圆动点</mm-title>图形已构建。' };
@@ -115,12 +115,14 @@ it.each(['stop', 'length'])('distinguishes empty %s from the other finish reason
   fixture.baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
   const channel = new CanvasChannel({ readyState: 1, send() {}, close() {}, on() {} });
   try {
-    await expect(runOnline(channel, { text: 'private input' }, AbortSignal.timeout(45000))).rejects.toThrow('没有更新画板');
-    expect(requests).toEqual([8192]);
+    await expect(runOnline(channel, { text: 'private input' }, AbortSignal.timeout(45000)))
+      .rejects.toThrow(reason === 'length' ? '输出长度限制' : '没有更新画板');
+    // v2 performs two internal continuations before a terminal empty-response/output-limit.
+    expect(requests).toEqual([8192, 8192, 8192]);
     const step = { finish_reason: reason, input_tokens: 18, output_tokens: reason === 'length' ? 8192 : 0 };
     expect(info).toHaveBeenCalledWith('online.step', expect.objectContaining({ step: 1, ...step }));
-    expect(info).toHaveBeenCalledWith('online.run', expect.objectContaining({ reason: 'empty_result',
-      lastStep: expect.objectContaining(step), steps: 1 }));
+    expect(info).toHaveBeenCalledWith('online.run', expect.objectContaining({ reason: reason === 'length' ? 'output_limit' : 'empty_result',
+      lastStep: expect.objectContaining(step), steps: 3 }));
     expect(JSON.stringify(info.mock.calls)).not.toContain('private input');
   } finally {
     info.mockRestore(); channel.dispose(); provider.closeAllConnections(); await new Promise<void>(resolve => provider.close(() => resolve()));

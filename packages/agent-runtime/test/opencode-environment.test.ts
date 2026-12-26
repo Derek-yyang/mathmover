@@ -1,12 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { assertOpenCodeWorkspaceIsolated, createOpenCodeEnvironment, openCodePaths } from '../src/opencode-environment.ts';
-
-// Dependency staging has its own copy/junction tests. Environment assertions must
-// also run from this workspace, which does not install the frontend's plugin SDK.
-vi.mock('../src/opencode-plugin-dependencies.ts', () => ({ seedOpenCodePluginDependencies: vi.fn() }));
 
 describe('embedded OpenCode environment', () => {
   it('stops before launch if the internal plugin loader could discover project configuration', () => {
@@ -33,6 +29,8 @@ describe('embedded OpenCode environment', () => {
     try {
       const env = createOpenCodeEnvironment(root, inherited);
       const paths = openCodePaths(root);
+      expect(paths.root).toBe(path.join(root, 'runtime', 'opencode-v2'));
+      expect(fs.existsSync(path.join(paths.config, 'node_modules'))).toBe(false);
       expect(env.PATH).toBe(inherited.PATH);
       expect(env.HTTPS_PROXY).toBe(inherited.HTTPS_PROXY);
       expect(env.NODE_EXTRA_CA_CERTS).toBe(inherited.NODE_EXTRA_CA_CERTS);

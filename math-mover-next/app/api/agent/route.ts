@@ -224,7 +224,7 @@ export async function POST(req: Request): Promise<Response> {
       assertOpenCodeWorkspaceIsolated(sandbox);
       builtinEnvironment = createOpenCodeEnvironment(dataDirectory());
       resumeSessionId = await prepareOpenCodeSession({
-        sessionId: resumeSessionId, dataDirectory: dataDirectory(), directory: sandbox, env: builtinEnvironment,
+        sessionId: resumeSessionId, dataDirectory: dataDirectory(), directory: sandbox,
       });
     } catch (error) {
       return new Response(line({ kind: 'error', message: error instanceof Error ? error.message : '内置 Agent 会话恢复失败。' }),

@@ -1,4 +1,5 @@
 import { normalizeOnlineModelConfig, type OnlineModelConfig } from '../model-config';
+import { version as OPEN_CODE_VERSION } from '../scripts/opencode.mjs';
 
 /** Deployment-owned default. Visitor-owned BYOK is resolved separately per run. */
 export function onlineConfig(): OnlineModelConfig & { ready: boolean } {
@@ -20,7 +21,7 @@ export function resolveRunConfig(provider: unknown): OnlineModelConfig {
 }
 export function publicConfig() {
   const { ready, model } = onlineConfig();
-  return { ready, runtimes: [{ id: 'opencode', name: '内置 Agent', version: '1.19.3', usable: ready,
+  return { ready, runtimes: [{ id: 'opencode', name: '内置 Agent', version: OPEN_CODE_VERSION, usable: ready,
     canAttachImages: true, authStatus: ready ? 'ok' : 'missing',
     authMessage: ready ? undefined : '默认模型服务未配置，可使用自己的模型。',
     models: { list: [{ id: 'default', label: model || '默认模型' }], source: 'live' } }],

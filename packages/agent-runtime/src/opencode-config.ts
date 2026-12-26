@@ -6,18 +6,12 @@
  * 配置内容本身仍然会合并，因此宿主还必须使用 createOpenCodeEnvironment
  * 隔离配置、技能和运行数据目录；仅设置 inline JSON 并不能隔离全局配置。
  *
- * 两块内容：
- *  1. **provider**：把 MathMover 设置里的 BYOK 端点翻译成一个自定义 provider
+ * OpenCode v2.6.7 的原生字段见 `opencode api --standalone GET /openapi.json`。
+ *  1. **providers**：把 MathMover 设置里的 BYOK 端点翻译成一个自定义 provider
  *     （`mathmover-byok/<模型>`）。密钥不落这份 JSON，走 `{env:MATHMOVER_BYOK_API_KEY}`
  *     引用——配置内容会作为子进程环境存在，明文写进去等于多一处泄漏面。
- *  2. **mcp**：把我们的 MCP stdio 入口挂进去（`mathmover` server），工具在流里
- *     显示为 `mathmover_<工具名>`（2026-10-18 实测）。
- *
- * 外加一条**收敛**：`permission.bash = 'deny'`——本产品只需要画布工具与文件读写，
- * 不该让内置 agent 在用户机器上跑命令（与 claude 的 `--restricted`、codex 的
- * `sandbox_mode="read-only"` 同一条姿态）。实测这条 deny **不是**摆设：模型连
- * bash 工具都看不到；而且它**不会被** `--dangerously-skip-permissions` 绕过
- * （那条只管「没人应答的询问」，管不到显式拒绝）。
+ *  2. **mcp.servers**：直接暴露画布工具，禁用 code mode。
+ *  3. **permissions**：显式拒绝命令执行、工作区外访问、网络和交互工具。
  *
  * 没有 provider/MCP 时返回 null，由宿主拒绝不完整的内置运行时配置。
  */
@@ -30,11 +24,9 @@ export const OPENCODE_BYOK_PROVIDER_ID = 'mathmover-byok';
 /** 密钥经此环境变量传给子进程，配置里用 `{env:…}` 引用。 */
 export const OPENCODE_BYOK_API_KEY_ENV = 'MATHMOVER_BYOK_API_KEY';
 
-/**
- * 一律拒掉的工具。只列 `bash`：它是唯一能让 agent 在用户机器上执行命令、
- * 且我们的构造流程完全不需要的能力。
- */
-const DENIED_TOOLS = ['bash'] as const;
+const DENIED_ACTIONS = [
+  'shell', 'external_directory', 'webfetch', 'websearch', 'subagent', 'question', 'execute', 'opencode_*',
+] as const;
 
 /**
  * 上下文/输出上限：只喂给 OpenCode 做预算用，不是对端点的断言。
@@ -51,15 +43,7 @@ export interface OpenCodeProviderInput {
   model: string;
   /** 密钥本体；空串 = 本地端点不需要（配置里就不写 apiKey 项）。 */
   apiKey: string;
-  /**
-   * 用户自填的推理档位清单（设置里那一栏）。空/不传 = 不提供档位。
-   *
-   * 自造 provider 在 OpenCode 的模型目录里没有条目，所以它**认不出任何 variant**——
-   * `--variant high` 会被静默忽略（实测）。真正的通道是在这里**声明 variants**：
-   * 每一项 `{ reasoningEffort: <值> }` 会被 provider 的 request 转换器并进请求体
-   * （实测端点收到 `reasoning_effort: "high"`）。这也正是 OpenCode 自己对
-   * `reasoning_options` 的做法。
-   */
+  /** 可用档位。v2 用 provider/model#variant 选择对应的请求体。 */
   reasoningLevels?: string[];
 }
 
@@ -77,16 +61,19 @@ export interface OpenCodeConfigInput {
   statusPluginUrl?: string;
 }
 
-/**
- * 把用户填的模型名翻成 OpenCode 要的 `provider/model` 形式。
- * 已经带了 provider 前缀就不重复加（用户可能自己填全了）。
- */
-export function opencodeModelId(model: string): string {
-  const raw = (model ?? '').trim();
-  if (!raw) return '';
-  return raw.startsWith(`${OPENCODE_BYOK_PROVIDER_ID}/`)
-    ? raw
-    : `${OPENCODE_BYOK_PROVIDER_ID}/${raw}`;
+function splitModel(model: string) {
+  const [raw, embedded] = (model ?? '').trim().split('#');
+  const prefix = `${OPENCODE_BYOK_PROVIDER_ID}/`;
+  return { name: raw.startsWith(prefix) ? raw.slice(prefix.length) : raw, embedded };
+}
+
+/** CLI 使用 provider/model#variant，配置表只使用原始模型名。 */
+export function opencodeModelId(model: string, reasoningEffort?: string): string {
+  const { name, embedded } = splitModel(model);
+  if (!name) return '';
+  const id = `${OPENCODE_BYOK_PROVIDER_ID}/${name}`;
+  const [variant] = normalizeReasoningLevels([reasoningEffort || embedded || '']);
+  return variant ? `${id}#${variant}` : id;
 }
 
 /**
@@ -119,10 +106,9 @@ export function effectiveReasoningLevels(stored: string | undefined): string[] {
 /**
  * 哪些**接口格式**有「推理档位」这个方言，以及它的建议值。
  *
- * 档位不是通用概念，是各家私有的方言——同一个 `--variant`，OpenCode 的 provider
- * 转换器会把它映射成不同形状，**映射不出来的直接丢掉**（2026-10-18 逐格式实测）：
+ * 生成 variant.body 时只为已支持的方言指定字段。
  *
- * | 格式 | 请求路径 | `reasoningEffort` 变成 |
+ * | 格式 | 请求路径 | 档位对应字段 |
  * |---|---|---|
  * | openai-chat | `/chat/completions` | `reasoning_effort: "<值>"` |
  * | openai-responses | `/responses` | `reasoning: { effort: "<值>" }` |
@@ -160,16 +146,17 @@ export function normalizeReasoningLevels(levels: readonly string[] | undefined):
 
 function providerEntry(input: OpenCodeProviderInput, outputTokenLimit = OUTPUT_TOKEN_LIMIT): Record<string, unknown> | null {
   const baseUrl = (input.baseUrl ?? '').trim().replace(/\/+$/, '');
-  const model = (input.model ?? '').trim();
+  const { name: model, embedded } = splitModel(input.model);
   if (!baseUrl || !model) return null;
   const apiKey = (input.apiKey ?? '').trim();
   const apiFormat = resolveApiFormat(input.apiFormat);
-  const levels = normalizeReasoningLevels(input.reasoningLevels);
+  const levels = reasoningDialect(apiFormat)
+    ? normalizeReasoningLevels([...(input.reasoningLevels ?? []), embedded ?? '']) : [];
   return {
     [OPENCODE_BYOK_PROVIDER_ID]: {
       name: 'MathMover',
-      npm: API_FORMATS.find(format => format.id === apiFormat)!.npm,
-      options: {
+      package: API_FORMATS.find(format => format.id === apiFormat)!.npm,
+      settings: {
         baseURL: baseUrl,
         ...(apiKey ? { apiKey: `{env:${OPENCODE_BYOK_API_KEY_ENV}}` } : {}),
       },
@@ -177,12 +164,17 @@ function providerEntry(input: OpenCodeProviderInput, outputTokenLimit = OUTPUT_T
         [model]: {
           name: model,
           // 声明收图，让附件能转发到端点（端点认不认是端点的事，不在这里判死）。
-          modalities: { input: ['text', 'image'], output: ['text'] },
+          capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
           limit: { context: CONTEXT_TOKEN_LIMIT, output: outputTokenLimit },
-          // 档位：每一项声明成一个 variant，`--variant <值>` 时并进请求体（见类型注释）
-          ...(levels.length
-            ? { variants: Object.fromEntries(levels.map((level) => [level, { reasoningEffort: level }])) }
-            : {}),
+          ...(apiFormat === 'openai-chat' ? {
+            compatibility: { maxTokensField: 'max_tokens', reasoningField: 'reasoning_content' },
+          } : {}),
+          ...(levels.length ? {
+            variants: levels.map(id => ({
+              id,
+              body: apiFormat === 'openai-responses' ? { reasoning: { effort: id } } : { reasoning_effort: id },
+            })),
+          } : {}),
         },
       },
     },
@@ -200,7 +192,7 @@ function mcpEntry(input: OpenCodeMcpInput): Record<string, unknown> | null {
       type: 'local',
       command: [command, ...(input.args ?? [])],
       ...environment,
-      enabled: true,
+      codemode: false,
     },
   };
 }
@@ -217,14 +209,21 @@ export function buildOpenCodeConfigContent(input: OpenCodeConfigInput): string |
   if (!provider && !mcp) return null;
   return JSON.stringify({
     // This builder belongs to the embedded agent. App settings are its only model source.
-    ...(provider ? { enabled_providers: [OPENCODE_BYOK_PROVIDER_ID] } : {}),
-    agent: { title: { disable: true } },
-    autoupdate: false,
+    ...(provider ? {
+      providers: provider,
+      policies: [
+        { action: 'provider.use', resource: '*', effect: 'deny' },
+        { action: 'provider.use', resource: OPENCODE_BYOK_PROVIDER_ID, effect: 'allow' },
+      ],
+    } : {}),
+    agents: { title: { disabled: true } },
+    update: 'disable',
     share: 'disabled',
-    ...(input.statusPluginUrl ? { plugin: [input.statusPluginUrl] } : {}),
-    ...(provider ? { provider } : {}),
-    ...(mcp ? { mcp } : {}),
-    // 收紧随内容一起下发（见文件头：本产品不需要 bash）。
-    permission: Object.fromEntries(DENIED_TOOLS.map((tool) => [tool, 'deny'])),
+    automations: false,
+    websearch: false,
+    experimental: { session_tools: false, full_codemode: false },
+    ...(input.statusPluginUrl ? { plugins: [input.statusPluginUrl] } : {}),
+    ...(mcp ? { mcp: { servers: mcp } } : {}),
+    permissions: DENIED_ACTIONS.map(action => ({ action, resource: '*', effect: 'deny' })),
   });
 }

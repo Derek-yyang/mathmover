@@ -14,12 +14,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent, RuntimeDefinition } from './defs.ts';
-import { resolveRuntimeTarget } from './resolve.ts';
+import { resolveRuntimeTarget, type SpawnTarget } from './resolve.ts';
 import { withClaudeSettingsEnv } from './claude-env.ts';
+import { createOpenCodeStatusChannel } from './opencode-status.ts';
 import { materializeImages, toImagePathNote, toImageUndeliveredNote, type ImageInput } from './images.ts';
 
 export interface RunOptions {
   def: RuntimeDefinition;
+  /** Private, verified executable in a serverless instance. Never taken from the request. */
+  target?: SpawnTarget;
   prompt: string;
   mcpConfigPath: string;
   cwd?: string;
@@ -111,8 +114,7 @@ export function runAgent(opts: RunOptions): RunHandle {
     imagePaths: materialized.paths,
     model: opts.model,
     reasoningEffort: opts.reasoningEffort,
-    // 与下面 spawn 的 cwd 取同一个值——需要把工作目录写进 argv 的定义（opencode
-    // 的 --dir）才不会和真实 cwd 说的不是一回事。
+    // Always pass the same working directory to argument builders and spawn.
     cwd: opts.cwd,
   });
 
@@ -120,19 +122,36 @@ export function runAgent(opts: RunOptions): RunHandle {
   // resolveRuntimeTarget 按 executable + fallbackBins 逐名解析（分叉兼容），
   // .cmd shim 解析成真实入口，**prefixArgs 必须一起带**——
   // .js 入口的场景 command 是 node、脚本路径在 prefixArgs 里，丢了它等于 spawn 空 node。
-  const target = resolveRuntimeTarget(opts.def)
-    ?? { command: opts.def.executable, prefixArgs: [] as string[], label: opts.def.executable };
+  const resolved = opts.target ?? resolveRuntimeTarget(opts.def);
+  if (!resolved && opts.def.id === 'opencode') {
+    materialized.cleanup();
+    opts.onEvent({ kind: 'error', message: '内置 OpenCode v2 运行时缺失，请重新安装 MathMover。' });
+    return { done: Promise.resolve({ exitCode: null }), cancel: () => {}, proc: null };
+  }
+  const target = resolved ?? { command: opts.def.executable, prefixArgs: [], label: opts.def.executable };
 
   // claude --restricted 会忽略 settings.json 的 env 块（自定义通道的认证在那），
   // spawn 时补回去；显式进程环境优先。见 claude-env.ts。
   const spawnEnv = opts.def.id === 'claude-code'
     ? withClaudeSettingsEnv({ ...process.env, ...opts.env })
     : { ...process.env, ...opts.env };
-  const proc = spawn(target.command, [...target.prefixArgs, ...args], {
-    cwd: opts.cwd ?? process.cwd(),
-    env: spawnEnv,
-    windowsHide: true,
-  }) as ChildProcessWithoutNullStreams;
+  const channel = opts.def.id === 'opencode' && opts.env?.OPENCODE_CONFIG_CONTENT
+    ? createOpenCodeStatusChannel(line => { armKill(); emitLine(line); })
+    : undefined;
+  let proc: ChildProcessWithoutNullStreams;
+  try {
+    proc = spawn(target.command, [...target.prefixArgs, ...args], {
+      cwd: opts.cwd ?? process.cwd(),
+      // Do not inherit an IPC endpoint from a parent process or another run.
+      env: { ...spawnEnv, MATHMOVER_STATUS_IPC: channel?.env },
+      windowsHide: true,
+    });
+  } catch (error) {
+    channel?.close();
+    materialized.cleanup();
+    throw error;
+  }
+  if (channel) proc.once('close', channel.close);
 
   opts.onEvent({ kind: 'raw', line: `# 启动 ${opts.def.displayName}（${target.command.split(/[\\/]/).pop()}）` });
 

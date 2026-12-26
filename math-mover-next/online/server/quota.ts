@@ -154,7 +154,9 @@ export function quotaCounterKey(rule: QuotaRuleId, period: string, ip = ''): str
   const scope = rule.startsWith('ip-')
     ? `:${createHash('sha256').update(`${rule}:${period}\n${ip}`).digest('hex').slice(0, 32)}`
     : '';
-  return `mathmover:online:free-runs:${rule}:${period}${scope}`;
+  // Vercel connects both environments to one store. Keep production keys stable.
+  const namespace = process.env.VERCEL_ENV === 'preview' ? 'preview' : 'online';
+  return `mathmover:${namespace}:free-runs:${rule}:${period}${scope}`;
 }
 
 export function buildQuotaRules(ip: string, now: Date, limits: FreeRunLimits = configuredFreeRunLimits()): QuotaRule[] {

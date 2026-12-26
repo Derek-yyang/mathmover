@@ -82,7 +82,7 @@ node desktop/scripts/verify-agent.mjs desktop/release/mac-arm64/MathMover.app/Co
 | `next/` | Next standalone（`server.js`、`.next-desktop/static`、`public/`、`node_modules/`） | 生产服务；`public/vendor` 里有 GeoGebra |
 | `app/` | `MATHMOVER_ROOT`：`ggb_commands.json`、`skills/`、daemon 预编译入口、dsh patch | agent/daemon 运行时读这些资产 |
 | `node/` | Node 24 二进制 | daemon 用 `node:sqlite` + `.ts` 入口，Electron 自带的 Node 版本不保证 |
-| `bin/` | 自带的 opencode 二进制 | 内置 Agent 零安装可用的前提 |
+| `bin/` | 由前端依赖 `@opencode/cli@2.6.7` 提供的当前平台原生二进制 | 内置 Agent 零安装可用；打包时校验版本和份数 |
 
 主进程（`src/main.cjs`）依次：
 
@@ -100,6 +100,10 @@ WebSocket 地址由 Next 服务端在每请求时按 `MATHMOVER_WS_URL` 注入
 
 **首个版本默认 BYOK**：内置 OpenCode 负责"零安装运行"，但模型端点与 key 由用户自备；
 不提供免费代理/配额通道。设置弹窗里同时列出本机已装的 Claude Code / Codex / dsh 作为备选。
+
+内置 OpenCode 2.6.7 在 MathMover 数据目录下单独使用 `runtime/opencode-v2/`，
+原生会话数据库位于该目录下的 `data/opencode/opencode.db`。升级时保留旧版 `runtime/opencode/`，
+不让 v2 自动迁移旧数据库。
 
 菜单：`MathMover → 打开日志目录 / 复制诊断信息`，`帮助 → 关于`（含版本、端口、路径）；
 启动失败的错误框也带「打开日志目录」按钮。
@@ -209,8 +213,8 @@ Windows 版本目前**不做代码签名**。实际影响与应对：
 
 - **Windows x64 与 macOS arm64** 均提供安装包。Windows 安装器（NSIS）与自动更新链路已实测；Mac 已通过原生构建、工作台及 Agent 自动验证，并完成用户实机测试。两平台尚无开发者身份签名；Intel Mac 暂未支持。
 - **三个端口都是动态的**；页面的 WebSocket 地址经运行时 env 注入，不再依赖构建期常量。
-- 安装包体积目前约 **450 MB**（Next 186 + Node 88 + opencode 173 + Electron 运行时）。
-  opencode 只打一份非 baseline；GeoGebra 仍是完整 vendor。
+- OpenCode 2.6.7 的 Windows x64 二进制未压缩约 **261 MiB**，只打包一份，不附带插件依赖树。
+  GeoGebra 仍是完整 vendor；安装包体积以实际构建为准。
 - 内置 Agent 之外的 Claude Code / Codex / dsh 仍要求用户自己安装；没装时只是选择器里不可用。
 - 卸载/升级时的用户数据在 `%LOCALAPPDATA%\MathMover`，不随应用目录走。
 

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { seedOpenCodePluginDependencies } from './opencode-plugin-dependencies.ts';
 
 /** The pinned CLI's internal v2 plugin loader ignores DISABLE_PROJECT_CONFIG.
  * MathMover owns its workspaces and never writes OpenCode project configuration.
@@ -24,7 +23,8 @@ export function assertOpenCodeWorkspaceIsolated(workspace: string): void {
 
 /** Persistent, application-owned paths. Never point the embedded CLI at user-level OpenCode data. */
 export function openCodePaths(dataDirectory: string) {
-  const root = path.resolve(dataDirectory, 'runtime', 'opencode');
+  // A v2 launch must never migrate the v1 database or follow its SDK junctions.
+  const root = path.resolve(dataDirectory, 'runtime', 'opencode-v2');
   return {
     root,
     home: path.join(root, 'home'),
@@ -40,13 +40,11 @@ export function openCodePaths(dataDirectory: string) {
 /** Only for the bundled BYOK runtime, not the user's separately configured local agents.
  * Explicit undefined entries remove inherited OPENCODE_* variables even when runAgent
  * merges this environment with process.env. Proxy, certificates and OS launch variables survive.
- * The TEST_* names are the pinned 1.19.3 binary's supported home/managed-path overrides;
  * XDG paths separately control its database, auth, config, plugins and caches.
  */
 export function createOpenCodeEnvironment(dataDirectory: string, inherited: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const paths = openCodePaths(dataDirectory);
   for (const directory of Object.values(paths)) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  seedOpenCodePluginDependencies(paths.config, undefined, true);
   const env: NodeJS.ProcessEnv = { ...inherited };
   for (const key of Object.keys(env)) {
     if (/^OPENCODE(?:_|$)/i.test(key) || /^MATHMOVER_BYOK_API_KEY$/i.test(key)) env[key] = undefined;

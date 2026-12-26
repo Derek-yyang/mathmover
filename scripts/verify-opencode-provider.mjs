@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, OPENCODE_BYOK_API_KEY_ENV } =
+const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, createOpenCodeEnvironment, OPENCODE_BYOK_API_KEY_ENV } =
   await import(`file:///${REPO.replace(/\\/g, '/')}/packages/agent-runtime/src/index.ts`);
 
 if (!resolveRuntimeTarget(opencode)) {
@@ -56,8 +56,7 @@ const config = buildOpenCodeConfigContent({
 });
 const parsed = JSON.parse(config);
 console.log(`mock 端点：${baseUrl}`);
-console.log(`provider  : ${JSON.stringify(parsed.provider['mathmover-byok'].options)}`);
-console.log(`声明的模型：${Object.keys(parsed.provider['mathmover-byok'].models).join(',')}\n`);
+console.log(`声明的模型：${Object.keys(parsed.providers['mathmover-byok'].models).join(',')}\n`);
 
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-oc-provider-'));
 let text = '';
@@ -71,6 +70,7 @@ const handle = runAgent({
   // 题目图片：落盘进工作区（imageMaterializeInCwd）后以 --file=<路径> 递送
   images: [{ mediaType: 'image/png', base64: TINY_PNG, name: 'probe.png' }],
   env: {
+    ...createOpenCodeEnvironment(sandbox),
     OPENCODE_CONFIG_CONTENT: config,
     // 密钥走环境变量，配置里只放 {env:…} 引用
     [OPENCODE_BYOK_API_KEY_ENV]: API_KEY,
@@ -85,7 +85,7 @@ const handle = runAgent({
 const { exitCode } = await handle.done;
 const argv = (handle.proc?.spawnargs ?? []).join(' ');
 const hit = seen.find((s) => s.url?.includes('/chat/completions'));
-const fileArg = /--file=(\S+)/.exec(argv)?.[1];
+const fileArg = /--file[= ](\S+)/.exec(argv)?.[1];
 // 请求体里找图片块：OpenAI 兼容方言是 {type:'image_url', image_url:{url:'data:…'}}
 const parts = ((hit?.body?.messages ?? [])).flatMap((m) => (Array.isArray(m.content) ? m.content : []));
 const imageParts = parts.filter((p) => p?.type === 'image_url' || p?.type === 'image');

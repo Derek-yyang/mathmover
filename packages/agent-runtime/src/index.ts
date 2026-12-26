@@ -1,7 +1,6 @@
 export * from './defs.ts';
 export * from './opencode-config.ts';
 export * from './opencode-environment.ts';
-export * from './opencode-plugin-dependencies.ts';
 export * from './opencode-status.ts';
 export * from './opencode-stream.ts';
 export * from './api-format.ts';

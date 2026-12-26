@@ -1,8 +1,7 @@
 /**
  * 内置 Agent（OpenCode）—— 解析、argv 组装与会话标记。
  *
- * 事件形状取自 2026-10-18 在本机 1.19.3 上抓的真实样本
- * （test/fixtures/opencode-stream-sample.jsonl，带 MCP 工具调用的那一轮）。
+ * v2.6.7 回环实测事件，以及旧会话样本回放。
  */
 
 import fs from 'node:fs';
@@ -68,12 +67,15 @@ describe('opencode.parseLine — --format json 归一', () => {
     expect(out[1]).toMatchObject({ kind: 'tool-result', isError: true, output: '炸了' });
   });
 
-  it('callID 缺失时退回 part.id（前端按它去重，空串会重影）', () => {
+  it('v2 MCP 用 part.id 关联调用与结果，忽略不同的 partID', () => {
     const out = opencode.parseLine(J({
       type: 'tool_use',
-      part: { type: 'tool', tool: 'mathmover_ggb_apply', id: 'prt_9', state: { status: 'completed', output: 'ok' } },
+      part: { type: 'tool', tool: 'mathmover_ggb_apply', partID: 'prt_9', id: 'call_1', state: { status: 'completed', output: 'ok' } },
     })) as AgentEvent[];
-    expect((out[0] as Extract<AgentEvent, { kind: 'tool-call' }>).toolCallId).toBe('prt_9');
+    expect(out).toMatchObject([
+      { kind: 'tool-call', name: 'ggb_apply', toolCallId: 'call_1' },
+      { kind: 'tool-result', output: 'ok', toolCallId: 'call_1' },
+    ]);
   });
 
   it('step_finish → usage（读 part.tokens）', () => {
@@ -84,7 +86,31 @@ describe('opencode.parseLine — --format json 归一', () => {
     expect(e).toMatchObject({ kind: 'usage', inputTokens: 96, outputTokens: 2 });
   });
 
-  it('error 帧必须浮出来（opencode 出错也是退出码 0）', () => {
+  it('forwards v2 retry deadlines without exposing the response body', () => {
+    const retry = { type: 'retry', sessionID: 'ses_1', attempt: 2, nextRetryAt: 1798313513348,
+      error: { type: 'provider.rate-limit', status: 429, response: { body: 'private' } } };
+    expect(opencode.parseLine(J(retry))).toEqual([
+      { kind: 'session', sessionId: 'ses_1' },
+      { kind: 'retry', retryAt: retry.nextRetryAt, attempt: 2, reason: 'rate_limit' },
+    ]);
+    expect(opencode.parseLine(J({ ...retry, error: { status: 503 } }))).toMatchObject([
+      { kind: 'session' }, { kind: 'retry', reason: 'unavailable' },
+    ]);
+    expect(opencode.parseLine(J({ ...retry, nextRetryAt: -1 }))).toBeNull();
+  });
+
+  it('recognizes v2 native provider errors and nested quota bodies', () => {
+    const error = { type: 'provider.no-route', message: 'Model unavailable' };
+    expect(opencode.parseLine(J({ type: 'error', error }))).toEqual({ kind: 'error', message: error.message });
+    expect(opencode.parseLine(J({ type: 'error', error: { type: 'provider.quota', status: 429 } })))
+      .toMatchObject({ kind: 'error', code: 'quota_exhausted' });
+    expect(opencode.parseLine(J({ type: 'error', error: { type: 'provider.rate-limit', message: 'private',
+      response: { body: J({ error: { code: 'insufficient_quota' } }) } } }))).toEqual({
+      kind: 'error', code: 'quota_exhausted', message: '模型服务的可用额度已用尽。',
+    });
+  });
+
+  it('error 帧必须浮出来', () => {
     const e = opencode.parseLine(J({
       type: 'error',
       sessionID: 'ses_1',
@@ -123,15 +149,14 @@ describe('opencode.parseLine — --format json 归一', () => {
 describe('opencode.buildArgs — 实测过的旗标集', () => {
   const base = { prompt: '画个正方体', mcpConfigPath: '/tmp/mcp.json', cwd: '/sandbox/cw-1' };
 
-  it('--dir 恒在，且与 spawn 的 cwd 同值（不认进程 cwd，漏了会静默写错地方）', () => {
+  it('uses v2 run flags and relies on spawn cwd', () => {
     const args = opencode.buildArgs(base);
-    expect(args[args.indexOf('--dir') + 1]).toBe('/sandbox/cw-1');
-    expect(args.slice(0, 3)).toEqual(['run', '--format', 'json']);
+    expect(args).toEqual(['run', '--format', 'json', '--standalone', '--auto']);
   });
 
-  it('--dangerously-skip-permissions 无条件传（它不在 --help 里，不能靠探测决定）', () => {
-    expect(opencode.buildArgs(base)).toContain('--dangerously-skip-permissions');
-    expect(opencode.buildArgs({ ...base, cwd: undefined })).toContain('--dangerously-skip-permissions');
+  it('--auto replaces the removed dangerous skip-permissions flag', () => {
+    expect(opencode.buildArgs(base)).toContain('--auto');
+    expect(opencode.buildArgs(base)).not.toContain('--dangerously-skip-permissions');
   });
 
   it('-s 只在有 resumeSessionId 时出现', () => {
@@ -147,10 +172,11 @@ describe('opencode.buildArgs — 实测过的旗标集', () => {
     expect(again[again.indexOf('-m') + 1]).toBe(`${OPENCODE_BYOK_PROVIDER_ID}/deepseek-v3`);
   });
 
-  it('--variant 只在有档位时加（值必须是那次配置里声明过的 variant）', () => {
-    expect(opencode.buildArgs(base)).not.toContain('--variant');
-    const args = opencode.buildArgs({ ...base, reasoningEffort: 'high' });
-    expect(args[args.indexOf('--variant') + 1]).toBe('high');
+  it('uses provider/model#variant syntax', () => {
+    expect(opencode.buildArgs({ ...base, reasoningEffort: 'high' })).not.toContain('-m');
+    const args = opencode.buildArgs({ ...base, model: 'deepseek-v3', reasoningEffort: 'high' });
+    expect(args).not.toContain('--variant');
+    expect(args[args.indexOf('-m') + 1]).toBe(`${OPENCODE_BYOK_PROVIDER_ID}/deepseek-v3#high`);
   });
 
   it('图片以 --file=<路径> 追加在最末（等号形式 + 无位置参数，绕开贪婪吞参）', () => {

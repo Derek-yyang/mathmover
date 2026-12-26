@@ -9,6 +9,10 @@ Vercel 项目根目录：`math-mover-next/online`。
 - 输出目录：Next.js 默认 `.next`
 - Node.js：24.x；Fluid Compute；生成连接最长 300 秒。
 
+运行时固定为 `@opencode/cli@2.6.7`。构建时只保留当前平台的一个 gzip 二进制及其校验清单。实例首次调用时解压到私有临时目录，校验大小和 SHA-256 后设置执行权限。并发请求共享程序文件，每轮独立启动 `--standalone` 进程。冷启动需要额外的解压时间和约 271 MB 临时空间（Linux x64）。
+
+v2 在模型返回空内容或长度截断时可能在同一进程内再请求两次。此过程沿用当前连接的配额与 280 秒时限，第三次仍失败时分别报告空内容和输出过长。`online.step` 会记录每次模型调用，核算消耗时需要计入续接步骤。
+
 在 Vercel 设置服务端环境变量（不使用 NEXT_PUBLIC 前缀）：
 
 - `MATHMOVER_ONLINE_API_KEY`
@@ -44,6 +48,8 @@ OpenCode Console 的 `*-free` 模型是例外：免费层要求请求由 OpenCod
 本地 WebSocket 集成验证需使用 Vercel CLI 54.14.2 或更新版本的 `vercel dev`。普通 `next dev` 不提供该升级接口。
 
 ## 免费体验配额
+
+Vercel Preview 的五档计数使用独立的 `mathmover:preview:` 前缀。生产继续使用 `mathmover:online:`，升级时保留已有用量。两个环境仍共享 Vercel 团队的 CPU 预算。
 
 使用服务端默认模型（请求不带 `provider`）的生成同时受按 IP 和全站两层限次，均按北京时间：
 

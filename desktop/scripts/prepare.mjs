@@ -6,7 +6,7 @@
  *   build/app/     MATHMOVER_ROOT：ggb_commands.json、skills/、daemon 预编译入口、
  *                  packages/daemon/mcp/dsh-mathmover.patch.yml
  *   build/node/    随包分发的 Node 24（daemon 依赖 node:sqlite，Electron 自带的 Node 不保证有）
- *   build/bin/     自带的 opencode 二进制（只放与当前平台匹配的一份，baseline 靠后）
+ *   build/bin/     自带的 OpenCode v2 二进制（只放与当前平台匹配的一份）
  *
  * 为什么 daemon 要预编译：安装目录里的 .ts 不能被 asar 外的 node 直接执行；
  * esbuild 打成单文件 JS 后，mcp-stdio 仍按 `packages/daemon/src/mcp-stdio.ts`
@@ -105,6 +105,11 @@ if (!fs.existsSync(path.join(nextDest, 'server.js'))) die('build/next 里没有 
 const PRUNE = [
   'site',                  // 官网静态导出；桌面构建把 / 重定向到 /dashboard，用不到
   'online', 'tests', 'spike-out', 'projects',
+  // Next tracing 或复用的旧构建可能携带额外的 CLI 和插件；桌面只运行 build/bin 那一份。
+  'node_modules/@opencode', 'node_modules/@opencode-ai',
+  'node_modules/.bin/opencode', 'node_modules/.bin/opencode.cmd', 'node_modules/.bin/opencode.ps1',
+  ...fs.readdirSync(path.join(nextDest, 'node_modules'))
+    .filter(name => name.startsWith('opencode-')).map(name => `node_modules/${name}`),
   'tsconfig.tsbuildinfo', 'tsconfig.json', 'eslint.config.mjs',
   'next.config.ts', 'postcss.config.mjs', 'package-lock.json', 'README.md',
 ];
@@ -174,26 +179,16 @@ fs.mkdirSync(path.dirname(nodeDest), { recursive: true });
 fs.copyFileSync(process.execPath, nodeDest);
 if (!IS_WIN) fs.chmodSync(nodeDest, 0o755);
 
-// ── 4. 自带 opencode（按平台挑一份，baseline 靠后）────────────────
-const modules = path.join(appDir, 'node_modules');
-const opencodePkgs = platform.opencodePackages(fs.readdirSync(modules), process.platform, process.arch);
-const opencodeSrc = opencodePkgs
-  .map((n) => path.join(modules, n, 'bin', IS_WIN ? 'opencode.exe' : 'opencode'))
-  .find((p) => fs.existsSync(p));
-if (!opencodeSrc) die(`找不到与 ${process.platform}/${process.arch} 匹配的 opencode 平台包`);
-const opencodeDest = path.join(build, 'bin', IS_WIN ? 'opencode.exe' : 'opencode');
-fs.mkdirSync(path.dirname(opencodeDest), { recursive: true });
-fs.copyFileSync(opencodeSrc, opencodeDest);
-if (!IS_WIN) fs.chmodSync(opencodeDest, 0o755);
-log(`opencode：${path.relative(modules, opencodeSrc)}`);
-// Bundle plugin SDK dependencies now; end users never install them on first run.
-const { seedOpenCodePluginDependencies } = await import('../../packages/agent-runtime/src/opencode-plugin-dependencies.ts');
-seedOpenCodePluginDependencies(path.join(build, 'bin', 'opencode-config'), path.join(modules, '@opencode-ai', 'plugin'));
+// ── 4. 自带 OpenCode v2（按平台挑唯一匹配包）──────────────────────
+const opencodeDest = platform.stageOpenCode(path.join(appDir, 'node_modules'), build);
 
 // 在产出安装包之前执行真实二进制，及时发现错架构、丢失权限等问题。
 for (const executable of [nodeDest, opencodeDest]) {
   const probe = spawnSync(executable, ['--version'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   if (probe.error || probe.status !== 0) die(`${executable} 无法运行：${probe.error?.message || probe.stderr}`);
+  if (executable === opencodeDest && !/^(?:opencode )?v?2\.6\.7$/.test(probe.stdout.trim())) {
+    die(`预期 OpenCode 2.6.7，实际为 ${probe.stdout.trim()}`);
+  }
   log(`${path.basename(executable)} 验证通过：${probe.stdout.trim()}`);
 }
 

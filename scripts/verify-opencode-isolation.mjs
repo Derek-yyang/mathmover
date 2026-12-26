@@ -4,9 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { opencode, runAgent, resolveRuntimeTarget, spawnCapture, assertOpenCodeWorkspaceIsolated, createOpenCodeEnvironment, openCodePaths,
+import { opencode, runAgent, resolveRuntimeTarget, assertOpenCodeWorkspaceIsolated, createOpenCodeEnvironment, openCodePaths,
   buildOpenCodeConfigContent, createOpenCodeStatusPlugin, OPENCODE_BYOK_API_KEY_ENV } from '../packages/agent-runtime/src/index.ts';
 import { prepareOpenCodeSession } from '../math-mover-next/lib/server/opencode-session.ts';
 
@@ -105,12 +104,10 @@ const run = async (env, sessionId, prompt) => {
 const sourceRoot = path.join(root, 'before-migration'), isolatedRoot = path.join(root, 'after-migration');
 const source = setup(sourceRoot), isolated = setup(isolatedRoot);
 try {
-  const debug = await spawnCapture(target.command, [...target.prefixArgs, 'debug', 'config'], { env: source.env, cwd: courseware });
-  assert.equal(debug.status, 0, JSON.stringify({ stderr: debug.stderr, stdout: debug.stdout }));
-  const cfg = JSON.parse(debug.stdout);
-  assert.deepEqual(Object.keys(cfg.mcp), ['mathmover']);
-  assert.equal(cfg.agent.title.disable, true);
-  assert.equal(cfg.plugin.length, 1, 'only the app retry-status plugin is loaded');
+  const cfg = JSON.parse(source.env.OPENCODE_CONFIG_CONTENT);
+  assert.deepEqual(Object.keys(cfg.mcp.servers), ['mathmover']);
+  assert.equal(cfg.agents.title.disabled, true);
+  assert.equal(cfg.plugins.length, 1, 'only the app retry-status plugin is loaded');
   const first = await run(source.env, undefined, 'ISOLATED_FIRST_TURN_MARKER: use the app tools.');
   const sessionId = first.result.sessionId;
   assert(sessionId);
@@ -127,38 +124,28 @@ try {
     assert(!JSON.stringify(request.body).match(/FOREIGN_PROJECT_INSTRUCTION_MARKER|FOREIGN_SKILL_MARKER|foreign-skill|syslab/));
     assert(!JSON.stringify(request.body).includes('Generate a title for this conversation'), 'no extra title model request');
   }
-  // Add an unrelated native session in the fixture DB: migration must not copy it.
+  // v2 must not migrate, import or attach another installation's native session.
   const sourceDb = path.join(openCodePaths(sourceRoot).data, 'opencode.db');
-  const db = new DatabaseSync(sourceDb);
-  const original = db.prepare('SELECT * FROM session WHERE id=?').get(sessionId);
-  const other = { ...original, id: 'ses_foreign', directory: foreign };
-  const columns = Object.keys(other);
-  db.prepare(`INSERT INTO session (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...columns.map(key => other[key]));
-  db.close();
   const beforeHash = digest(sourceDb);
-  const migrated = await Promise.all([1, 2].map(() => prepareOpenCodeSession({ sessionId, dataDirectory: isolatedRoot, directory: courseware,
-    env: isolated.env, legacyDataDirectory: openCodePaths(sourceRoot).data })));
-  assert.deepEqual(migrated, [sessionId, sessionId]);
-  assert.equal(digest(sourceDb), beforeHash, 'legacy DB is not modified');
-  const privateDb = new DatabaseSync(path.join(openCodePaths(isolatedRoot).data, 'opencode.db'), { readOnly: true });
-  assert.equal(privateDb.prepare('SELECT count(*) AS n FROM session').get().n, 1);
-  assert.equal(privateDb.prepare('SELECT count(*) AS n FROM session WHERE id=?').get('ses_foreign').n, 0);
-  privateDb.close();
+  assert(beforeHash);
+  assert.equal(await prepareOpenCodeSession({ sessionId, dataDirectory: isolatedRoot, directory: courseware }), undefined);
+  assert.equal(await prepareOpenCodeSession({ sessionId, dataDirectory: sourceRoot, directory: courseware }), sessionId);
+  assert.equal(await prepareOpenCodeSession({ sessionId: 'ses_missing', dataDirectory: sourceRoot, directory: courseware }), undefined);
+  assert.equal(await prepareOpenCodeSession({ sessionId, dataDirectory: sourceRoot, directory: foreign }), undefined);
+  assert.equal(digest(sourceDb), beforeHash, 'session validation must not write any data');
   const beforeResume = requests.length;
-  const resumed = await run(isolated.env, sessionId, 'ISOLATED_SECOND_TURN_MARKER: continue.');
+  const resumed = await run(source.env, sessionId, 'ISOLATED_SECOND_TURN_MARKER: continue.');
   assert.equal(resumed.result.sessionId, sessionId);
   assert.equal(requests.length - beforeResume, 1, 'native resume uses imported tool history, without repeating tools');
   assert(JSON.stringify(requests.at(-1).body.messages).includes('ISOLATED_FIRST_TURN_MARKER'));
   assert(JSON.stringify(requests.at(-1).body.messages).includes('ISOLATED_SECOND_TURN_MARKER'));
-  assert.equal(await prepareOpenCodeSession({ sessionId: 'ses_missing', dataDirectory: isolatedRoot, directory: courseware, env: isolated.env, legacyDataDirectory: openCodePaths(sourceRoot).data }), undefined);
-  assert.equal(await prepareOpenCodeSession({ sessionId, dataDirectory: isolatedRoot, directory: foreign, env: isolated.env, legacyDataDirectory: openCodePaths(sourceRoot).data }), undefined, 'never adopt another workspace');
   assert.equal(fs.existsSync(sentinel), false);
   assert.equal(digest(globalFile), globalBefore);
   const result = { ok: true, scenarios: ['foreign configuration and project instructions excluded', 'external MCP/plugins/skills excluded',
     'app MCP + expert SOP + window credentials', 'retry plugin', 'single model provider and reasoning level', 'duplicate title disabled',
-    'selective read-only migration', 'concurrent migration deduplication', 'native resume and workspace isolation'],
+    'read-only session validation', 'native resume and workspace isolation'],
     modelRequests: requests.length, firstToolMs: first.events.find(event => event.kind === 'tool-call')?.elapsedMs,
-    privatePaths: openCodePaths(isolatedRoot), note: 'Loopback model fixture; timing does not predict live provider latency.' };
+    privatePaths: openCodePaths(sourceRoot), note: 'Loopback model fixture; timing does not predict live provider latency.' };
   fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {

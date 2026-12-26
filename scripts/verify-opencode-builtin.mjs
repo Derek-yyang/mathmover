@@ -5,8 +5,8 @@
  * 为什么不跑真模型端点：本机没有一个可用的 BYOK 端点（cc-switch 代理的 Codex 通道
  * 要 ChatGPT 登录）。所以模型这一格借 opencode 自带的免费档（用 `--model` 长旗标
  * 走 extraArgs，绕开我们定义里的 provider 前缀），**其余全是产品路径**：
- *   - 我们 spawn 的 argv（--dir / --dangerously-skip-permissions / 附件位）
- *   - 我们组装的 config content（mcp + permission.bash=deny）
+ *   - 我们 spawn 的 argv（--standalone / --auto / 附件位）
+ *   - 我们组装的 config content（mcp.servers + shell deny）
  *   - 真的 mcp-stdio.ts → daemon
  *   - 我们的 parseLine 对着真流解析
  * provider 那一块由单测与另一支探针覆盖（形状对齐 OpenDesign 生产代码）。
@@ -20,7 +20,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent } =
+const { opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, createOpenCodeEnvironment } =
   await import(`file:///${REPO.replace(/\\/g, '/')}/packages/agent-runtime/src/index.ts`);
 
 const target = resolveRuntimeTarget(opencode);
@@ -44,9 +44,8 @@ const config = buildOpenCodeConfigContent({
 });
 if (!config) { console.error('✗ 配置组装返回 null'); process.exit(2); }
 const parsed = JSON.parse(config);
-console.log(`配置：mcp=${Object.keys(parsed.mcp ?? {}).join(',')} permission=${JSON.stringify(parsed.permission)}`);
-if (parsed.mcp?.mathmover?.type !== 'local') { console.error('✗ mcp 项形状不对'); process.exit(2); }
-if (parsed.permission?.bash !== 'deny') { console.error('✗ permission.bash 不是 deny'); process.exit(2); }
+if (parsed.mcp?.servers?.mathmover?.type !== 'local') { console.error('✗ mcp 项形状不对'); process.exit(2); }
+if (!parsed.permissions.some(rule => rule.action === 'shell' && rule.effect === 'deny')) { console.error('✗ 缺少 shell 限制'); process.exit(2); }
 
 const events = [];
 const t0 = performance.now();
@@ -61,7 +60,7 @@ const handle = runAgent({
   // 借 opencode 自带模型（见文件头），长旗标且不经过我们的 -m 前缀
   extraArgs: ['--model', process.env.MM_VERIFY_MODEL ?? 'opencode/deepseek-v4.1-flash-free'],
   images: [],
-  env: { OPENCODE_CONFIG_CONTENT: config },
+  env: { ...createOpenCodeEnvironment(sandbox), OPENCODE_CONFIG_CONTENT: config },
   inactivityTimeoutMs: 120_000,
   firstOutputTimeoutMs: 120_000,
   onEvent: (e) => {

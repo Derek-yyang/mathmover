@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { API_FORMATS, opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, OPENCODE_BYOK_API_KEY_ENV } from '../packages/agent-runtime/src/index.ts';
+import { API_FORMATS, opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, createOpenCodeEnvironment, OPENCODE_BYOK_API_KEY_ENV } from '../packages/agent-runtime/src/index.ts';
 
 // Real bundled OpenCode, loopback model fixtures only. No real keys or daemon calls.
 process.chdir(fileURLToPath(new URL('../math-mover-next', import.meta.url)));
@@ -64,17 +64,9 @@ try {
         def: opencode, model, prompt: 'Reply with PROTOCOL-OK.', cwd: sandbox,
         mcpConfigPath: path.join(sandbox, 'unused-mcp.json'),
         env: {
+          ...createOpenCodeEnvironment(sandbox),
           OPENCODE_CONFIG_CONTENT: config,
           [OPENCODE_BYOK_API_KEY_ENV]: key,
-          OPENCODE_CONFIG_DIR: sandbox,
-          XDG_CONFIG_HOME: sandbox,
-          XDG_DATA_HOME: path.join(sandbox, 'data'),
-          XDG_CACHE_HOME: path.join(sandbox, 'cache'),
-          XDG_STATE_HOME: path.join(sandbox, 'state'),
-          OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
-          OPENCODE_DISABLE_MODELS_FETCH: 'true',
-          OPENCODE_DISABLE_AUTOUPDATE: 'true',
-          OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
         },
         inactivityTimeoutMs: 30_000, firstOutputTimeoutMs: 30_000,
         onEvent(event) {

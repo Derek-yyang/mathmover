@@ -15,6 +15,7 @@ export class RunOutcome {
   private toolErrors = 0;
   private hasAnswer = false;
   private agentError?: string;
+  private incomplete?: 'empty-response' | 'output-limit';
   private reason = 'runtime_error';
   private exitCode: number | null = null;
   private pendingDraft = false;
@@ -42,6 +43,7 @@ export class RunOutcome {
         break;
       case 'retry': if (event.retryAt !== null) this.retries++; break;
       case 'error':
+        if (event.terminalReason) { this.incomplete = event.terminalReason; break; }
         this.agentError ??= event.code ?? (event.message.includes('超时') ? 'agent_timeout' : 'agent_error');
         break;
       case 'done':
@@ -61,6 +63,14 @@ export class RunOutcome {
     if (timedOut) fail('deadline', '本次生成达到体验时限，请缩小题目范围后继续。');
     // The specific error was already sent. Do not replace it with a generic exit error.
     if (this.agentError) { this.reason = this.agentError; return; }
+    if (this.incomplete === 'output-limit') {
+      fail('output_limit', '模型续接后仍达到输出长度限制，请分步提出要求。');
+    }
+    if (this.incomplete === 'empty-response') {
+      if (pendingDraft) fail('unapplied_draft', '工作稿有修改尚未应用到画板，本轮未完成。请重新发送绘图要求。');
+      fail('empty_result', channel.lastMutation ? '画板已更新，但模型未给出最终答复。请检查画板。'
+        : '模型续接后仍没有更新画板或给出答复，请重试或切换模型。');
+    }
     if (exitCode !== 0 || this.done?.status === 'cancelled') {
       fail('early_exit', '云端 Agent 提前退出，本轮未完成。请检查画板后重试。');
     }

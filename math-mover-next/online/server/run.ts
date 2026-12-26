@@ -8,12 +8,13 @@ import { del } from '@vercel/blob';
 import { GgbTools, DEFAULT_TOOLS_CONFIG, readConstructionFile, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
 import { listenTools } from './tool-http';
 import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, createOpenCodeStreamParser, openCodePaths,
-  runAgent, opencode, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
+  runAgent, opencode, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
   type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
 import { buildSystemBrief } from '@/lib/server/system-brief';
 import { agentTimeouts, composeAgentPrompt } from '@/lib/server/agent-prompt';
 import { redactAgentError } from '@/lib/agent-diagnostics';
 import { RunOutcome } from './run-outcome';
+import { onlineBinary } from './binary';
 import { resolveRunConfig } from './config';
 import { normalizeOnlineReasoningEffort, ONLINE_REASONING_EFFORTS } from '../model-config';
 import { CanvasChannel } from './channel';
@@ -57,11 +58,10 @@ function assetDirectory() {
 
 /** Deployment smoke check; no provider request or credentials required. */
 export async function probeOnlineRuntime() {
-  const target = resolveRuntimeTarget(opencode);
-  if (!target) throw new Error('云端内置 Agent 可执行文件缺失。');
+  const executable = await onlineBinary();
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mathmover-probe-'));
   try {
-    const { stdout } = await promisify(execFile)(target.command, [...target.prefixArgs, '--version'], {
+    const { stdout } = await promisify(execFile)(executable, ['--version'], {
       env: createOpenCodeEnvironment(directory, { NODE_ENV: process.env.NODE_ENV ?? 'production' }),
       timeout: 15000, maxBuffer: 64000, windowsHide: true,
     });
@@ -127,7 +127,7 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
       if (/^(?:VERCEL_|MATHMOVER_ONLINE_|AWS_|KV_|REDIS_|UPSTASH_|.*(?:TOKEN|SECRET|API_KEY|PASSWORD)$)/i.test(key)) env[key] = undefined;
     }
     statusPlugin = createOpenCodeStatusPlugin(openCodePaths(directory).temp);
-    const config = JSON.parse(buildOpenCodeConfigContent({
+    const config = buildOpenCodeConfigContent({
       outputTokenLimit,
       provider: {
         ...cfg,
@@ -139,13 +139,12 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
         MATHMOVER_DAEMON_URL: http.url, MATHMOVER_ROOT: assetRoot,
         MATHMOVER_WINDOW_ID: '', MATHMOVER_COURSEWARE_ID: '',
       } },
-    })!);
-    config.permission = { ...config.permission, external_directory: 'deny', webfetch: 'deny' };
+    })!;
     const extractor = createTitleExtractor();
     const forward = (e: AgentEvent) => {
       outcome.observe(e);
       // Child close is a stream boundary. Confirm the exit code and board before sending done.
-      if (e.kind === 'done') return;
+      if (e.kind === 'done' || (e.kind === 'error' && e.terminalReason)) return;
       channel.send({ type: 'event', event: e.kind === 'tool-call' ? { kind: e.kind, name: e.name, toolCallId: e.toolCallId }
         : e.kind === 'tool-result' ? { kind: e.kind, toolCallId: e.toolCallId, isError: e.isError }
         : e.kind === 'error' ? { ...e, message: redactAgentError(e.message) } : e });
@@ -157,12 +156,14 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     const prompt = composeAgentPrompt({ brief: buildSystemBrief(assetRoot), draftPath, text: checked.text,
       firstTurn: !checked.history.length,
       transcript: checked.history.length ? buildTranscript(checked.history) : '' });
+    const executable = await onlineBinary();
     signal.throwIfAborted();
     const def = { ...opencode, createLineParser: () => createOpenCodeStreamParser(opencode.parseLine, step => outcome.recordStep(step)) };
     handle = runAgent({ def, prompt, cwd: workdir, images: checked.images,
+      target: { command: executable, prefixArgs: [], label: 'opencode' },
       mcpConfigPath: path.join(directory, 'unused-mcp.json'),
       model: cfg.model, reasoningEffort,
-      env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), [OPENCODE_BYOK_API_KEY_ENV]: cfg.apiKey,
+      env: { ...env, OPENCODE_CONFIG_CONTENT: config, [OPENCODE_BYOK_API_KEY_ENV]: cfg.apiKey,
         MATHMOVER_WINDOW_ID: '', MATHMOVER_COURSEWARE_ID: '' },
       ...agentTimeouts(opencode), onEvent: publish });
     deadline = setTimeout(() => { timedOut = true; cancel(); }, 280_000);
