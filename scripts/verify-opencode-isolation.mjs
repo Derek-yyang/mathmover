@@ -120,6 +120,9 @@ try {
   assert.equal(daemonRequests[0].courseware, 'courseware-a');
   for (const request of requests) {
     assert.equal(request.authorization, `Bearer ${apiKey}`);
+    const toolNames = request.body.tools.map(entry => entry.function.name);
+    assert(toolNames.includes('write') && toolNames.includes('mathmover_ggb_apply'));
+    assert(toolNames.every(name => ['read', 'write', 'edit', 'glob', 'grep'].includes(name) || name.startsWith('mathmover_')), toolNames.join(', '));
     assert.equal(request.body.reasoning_effort, 'high');
     assert(!JSON.stringify(request.body).match(/FOREIGN_PROJECT_INSTRUCTION_MARKER|FOREIGN_SKILL_MARKER|foreign-skill|syslab/));
     assert(!JSON.stringify(request.body).includes('Generate a title for this conversation'), 'no extra title model request');
@@ -136,7 +139,7 @@ try {
   const beforeResume = requests.length;
   const resumed = await run(source.env, sessionId, 'ISOLATED_SECOND_TURN_MARKER: continue.');
   assert.equal(resumed.result.sessionId, sessionId);
-  assert.equal(requests.length - beforeResume, 1, 'native resume uses imported tool history, without repeating tools');
+  assert.equal(requests.length - beforeResume, 1, 'native resume uses existing tool history, without repeating tools');
   assert(JSON.stringify(requests.at(-1).body.messages).includes('ISOLATED_FIRST_TURN_MARKER'));
   assert(JSON.stringify(requests.at(-1).body.messages).includes('ISOLATED_SECOND_TURN_MARKER'));
   assert.equal(fs.existsSync(sentinel), false);

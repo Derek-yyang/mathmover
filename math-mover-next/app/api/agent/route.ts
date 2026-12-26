@@ -282,9 +282,7 @@ export async function POST(req: Request): Promise<Response> {
     handle = runAgent({
       def,
       prompt: composedPrompt,
-      // 沙箱 = 数据目录下的工作区：claude 的 --restricted 把写入框在 cwd 里、
-      // opencode 的 --dir 同此（且它不认进程 cwd，必须显式给），工作稿必须在里面，
-      // 而用户数据要归数据目录、软件要归软件（别把工作稿塞进仓库目录换解 bug）。
+      // v2 以子进程 cwd 作为工作区，工作稿和本轮附件都要在课件目录内。
       mcpConfigPath: ensureMcpConfig(REPO_ROOT, DAEMON_URL),
       cwd: sandbox,
       // 不要传 sessionId —— 那是"新建指定 id"语义，与续接冲突

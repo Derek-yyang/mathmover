@@ -12,7 +12,14 @@ export const OPENCODE_STATUS_PLUGIN = `
 import net from 'node:net';
 export default {
   id: 'mathmover-status',
-  async setup({ session, event }) {
+  async setup({ session, event, tool }) {
+    // v2 advertises some worktree actions even with opencode_* denied. A
+    // courseware only needs its own files and the MathMover MCP tools.
+    await tool.transform(editor => {
+      for (const { id } of editor.list()) {
+        if (!['read', 'write', 'edit', 'glob', 'grep'].includes(id) && !id.startsWith('mathmover_')) editor.remove(id);
+      }
+    });
     const endpoint = process.env.MATHMOVER_STATUS_IPC;
     if (!endpoint) return;
     const { path, token } = JSON.parse(endpoint);
