@@ -1,3 +1,22 @@
+# CLI deployments must not include local keys, settings or conversation history.
+**/.secrets/
+**/.env*
+**/*.key
+**/*.pem
+**/*.pfx
+**/.vercel/
+math-mover-next/projects/
+**/*.jsonl
+**/providers.json
+**/local.properties
+**/runtime-mcp.json
+.claude/
+.local-geogebra-download/
+.trae-html-share-packages/
+测试题目图片/
+mobile/
+mcp/dist/
+mcp/.test-output/
 node_modules/
 math-mover-next/node_modules/
 math-mover-next/.next/
