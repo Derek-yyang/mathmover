@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { del } from '@vercel/blob';
 import { GgbTools, DEFAULT_TOOLS_CONFIG, readConstructionFile, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
 import { listenTools } from './tool-http';
-import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, openCodePaths,
+import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, createOpenCodeStreamParser, openCodePaths,
   runAgent, opencode, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
   type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
 import { buildSystemBrief } from '@/lib/server/system-brief';
@@ -41,6 +41,11 @@ function usesOpenCodeFreeTier(config: ReturnType<typeof resolveRunConfig>): bool
   } catch {
     return false;
   }
+}
+
+export function hostedOutputLimit(config: ReturnType<typeof resolveRunConfig>, isDefault: boolean) {
+  return isDefault && config.model === 'deepseek-v4.1-flash-free' && usesOpenCodeFreeTier(config)
+    ? 32_000 : undefined;
 }
 
 function assetDirectory() {
@@ -82,6 +87,7 @@ export function validateRun(input: RunInput) {
 export async function runOnline(channel: CanvasChannel, input: RunInput, signal: AbortSignal) {
   const checked = validateRun(input);
   const cfg = resolveRunConfig(input.provider);
+  const outputTokenLimit = hostedOutputLimit(cfg, input.provider === undefined);
   // The hosted experience is fixed at low. User-owned models keep their provider default.
   const reasoningEffort = input.provider === undefined
     ? normalizeOnlineReasoningEffort(input.reasoningEffort)
@@ -122,6 +128,7 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     }
     statusPlugin = createOpenCodeStatusPlugin(openCodePaths(directory).temp);
     const config = JSON.parse(buildOpenCodeConfigContent({
+      outputTokenLimit,
       provider: {
         ...cfg,
         baseUrl: providerProxy?.url ?? cfg.baseUrl,
@@ -151,7 +158,8 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
       firstTurn: !checked.history.length,
       transcript: checked.history.length ? buildTranscript(checked.history) : '' });
     signal.throwIfAborted();
-    handle = runAgent({ def: opencode, prompt, cwd: workdir, images: checked.images,
+    const def = { ...opencode, createLineParser: () => createOpenCodeStreamParser(opencode.parseLine, step => outcome.recordStep(step)) };
+    handle = runAgent({ def, prompt, cwd: workdir, images: checked.images,
       mcpConfigPath: path.join(directory, 'unused-mcp.json'),
       model: cfg.model, reasoningEffort,
       env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), [OPENCODE_BYOK_API_KEY_ENV]: cfg.apiKey,
@@ -168,7 +176,7 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     const done = outcome.finish(channel, exitCode, pendingDraft, timedOut);
     if (done) channel.send({ type: 'event', event: { kind: 'done', resultText: done.resultText } });
   } finally {
-    console.info('online.run', outcome.summary(channel, signal.aborted));
+    console.info('online.run', { ...outcome.summary(channel, signal.aborted), outputLimitOverride: outputTokenLimit ?? null });
     clearTimeout(deadline); signal.removeEventListener('abort', cancel);
     if (signal.aborted) handle?.cancel();
     statusPlugin?.cleanup();

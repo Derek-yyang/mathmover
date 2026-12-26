@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@mathmover/agent-runtime';
+import type { AgentEvent, OpenCodeStepUsage } from '@mathmover/agent-runtime';
 import type { CanvasChannel } from './channel';
 
 const tools = new Set(['ggb_get_state', 'ggb_apply', 'ggb_reset', 'get_sop_cards', 'get_expert_prompt', 'read', 'write', 'edit']);
@@ -19,6 +19,13 @@ export class RunOutcome {
   private exitCode: number | null = null;
   private pendingDraft = false;
   private done?: Extract<AgentEvent, { kind: 'done' }>;
+  private stepCount = 0;
+  private lastStep?: OpenCodeStepUsage;
+
+  recordStep(usage: OpenCodeStepUsage) {
+    this.lastStep = usage;
+    console.info('online.step', { step: ++this.stepCount, ...usage });
+  }
 
   observe(event: AgentEvent) {
     switch (event.kind) {
@@ -73,6 +80,7 @@ export class RunOutcome {
     return { reason: aborted ? 'cancelled_or_disconnected' : this.reason, elapsedMs: Date.now() - this.started,
       exitCode: this.exitCode, tools: this.calls, lastTool: this.lastTool, toolErrors: this.toolErrors, retries: this.retries,
       applies: channel.applied, objects: channel.snapshot?.names?.length ?? null, failedLines: channel.failedLines,
-      pendingDraft: this.pendingDraft, hasAnswer: this.hasAnswer };
+      pendingDraft: this.pendingDraft, hasAnswer: this.hasAnswer,
+      steps: this.stepCount, lastStep: this.lastStep ?? null };
   }
 }

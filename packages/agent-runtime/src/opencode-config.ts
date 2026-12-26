@@ -71,6 +71,8 @@ export interface OpenCodeMcpInput {
 
 export interface OpenCodeConfigInput {
   provider?: OpenCodeProviderInput | null;
+  /** Deployment override for a known endpoint. Never read from a visitor's provider settings. */
+  outputTokenLimit?: number;
   mcp?: OpenCodeMcpInput | null;
   statusPluginUrl?: string;
 }
@@ -156,7 +158,7 @@ export function normalizeReasoningLevels(levels: readonly string[] | undefined):
   return [...seen];
 }
 
-function providerEntry(input: OpenCodeProviderInput): Record<string, unknown> | null {
+function providerEntry(input: OpenCodeProviderInput, outputTokenLimit = OUTPUT_TOKEN_LIMIT): Record<string, unknown> | null {
   const baseUrl = (input.baseUrl ?? '').trim().replace(/\/+$/, '');
   const model = (input.model ?? '').trim();
   if (!baseUrl || !model) return null;
@@ -176,7 +178,7 @@ function providerEntry(input: OpenCodeProviderInput): Record<string, unknown> | 
           name: model,
           // 声明收图，让附件能转发到端点（端点认不认是端点的事，不在这里判死）。
           modalities: { input: ['text', 'image'], output: ['text'] },
-          limit: { context: CONTEXT_TOKEN_LIMIT, output: OUTPUT_TOKEN_LIMIT },
+          limit: { context: CONTEXT_TOKEN_LIMIT, output: outputTokenLimit },
           // 档位：每一项声明成一个 variant，`--variant <值>` 时并进请求体（见类型注释）
           ...(levels.length
             ? { variants: Object.fromEntries(levels.map((level) => [level, { reasoningEffort: level }])) }
@@ -210,7 +212,7 @@ function mcpEntry(input: OpenCodeMcpInput): Record<string, unknown> | null {
  * inline JSON 仍会与其他来源合并，不能代替宿主的环境隔离。
  */
 export function buildOpenCodeConfigContent(input: OpenCodeConfigInput): string | null {
-  const provider = input.provider ? providerEntry(input.provider) : null;
+  const provider = input.provider ? providerEntry(input.provider, input.outputTokenLimit) : null;
   const mcp = input.mcp ? mcpEntry(input.mcp) : null;
   if (!provider && !mcp) return null;
   return JSON.stringify({

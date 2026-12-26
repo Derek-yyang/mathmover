@@ -19,7 +19,22 @@ vi.mock('@vercel/blob', () => ({
     blobFixture.deleted.push(...(Array.isArray(urls) ? urls : [urls]));
   }),
 }));
-import { runOnline } from './run';
+import { hostedOutputLimit, runOnline } from './run';
+import { buildOpenCodeConfigContent, OPENCODE_BYOK_PROVIDER_ID } from '@mathmover/agent-runtime';
+
+it('reserves the larger output budget for the hosted OpenCode Flash Free endpoint', () => {
+  const provider = { apiFormat: 'openai-chat', model: 'deepseek-v4.1-flash-free', apiKey: '', baseUrl: 'https://opencode.ai/zen/v1' } as const;
+  const budget = (cfg: Parameters<typeof hostedOutputLimit>[0], isDefault: boolean) => {
+    const config = JSON.parse(buildOpenCodeConfigContent({ provider: cfg, outputTokenLimit: hostedOutputLimit(cfg, isDefault) })!);
+    return config.provider[OPENCODE_BYOK_PROVIDER_ID].models[cfg.model].limit;
+  };
+  expect(budget(provider, true)).toEqual({ context: 200000, output: 32000 });
+  expect(budget({ ...provider, baseUrl: 'https://opencode.ai/inference/openai/v1' }, true).output).toBe(32000);
+  expect(budget(provider, false).output).toBe(8192);
+  expect(budget({ ...provider, baseUrl: 'https://other.example/v1' }, true).output).toBe(8192);
+  expect(budget({ ...provider, model: 'deepseek-v4.1-flash' }, true).output).toBe(8192);
+  expect(budget({ ...provider, apiFormat: 'anthropic' }, true).output).toBe(8192);
+});
 
 it.each(['normal', 'tool-recovery', 'unapplied'] as const)('runs bundled OpenCode and the MCP child: %s', async scenario => {
   let draft = ''; let requests = 0; let step = 0;
@@ -80,6 +95,36 @@ it.each(['normal', 'tool-recovery', 'unapplied'] as const)('runs bundled OpenCod
     expect(draft).not.toBe('');
     await expect(fs.access(draft)).rejects.toThrow();
   } finally { clearTimeout(timer); controller.abort(); channel.dispose(); provider.closeAllConnections(); await new Promise<void>(resolve => provider.close(() => resolve())); }
+});
+
+it.each(['stop', 'length'])('distinguishes empty %s from the other finish reason with real OpenCode', async reason => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const requests: number[] = [];
+  const provider = http.createServer(async (req, res) => {
+    let data = ''; for await (const chunk of req) data += chunk;
+    requests.push(JSON.parse(data).max_tokens);
+    const output = reason === 'length' ? 8192 : 0;
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const [delta, finish_reason] of [[{ role: 'assistant', content: '' }, null], [{}, reason]]) {
+      res.write(`data: ${JSON.stringify({ id: 'empty', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+        choices: [{ index: 0, delta, finish_reason }], usage: { prompt_tokens: 18, completion_tokens: output, total_tokens: 18 + output } })}\n\n`);
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
+  fixture.baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
+  const channel = new CanvasChannel({ readyState: 1, send() {}, close() {}, on() {} });
+  try {
+    await expect(runOnline(channel, { text: 'private input' }, AbortSignal.timeout(45000))).rejects.toThrow('没有更新画板');
+    expect(requests).toEqual([8192]);
+    const step = { finish_reason: reason, input_tokens: 18, output_tokens: reason === 'length' ? 8192 : 0 };
+    expect(info).toHaveBeenCalledWith('online.step', expect.objectContaining({ step: 1, ...step }));
+    expect(info).toHaveBeenCalledWith('online.run', expect.objectContaining({ reason: 'empty_result',
+      lastStep: expect.objectContaining(step), steps: 1 }));
+    expect(JSON.stringify(info.mock.calls)).not.toContain('private input');
+  } finally {
+    info.mockRestore(); channel.dispose(); provider.closeAllConnections(); await new Promise<void>(resolve => provider.close(() => resolve()));
+  }
 });
 
 it('temporarily publishes attached images and forwards their public URLs to the provider', async () => {

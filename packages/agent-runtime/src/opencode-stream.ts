@@ -1,14 +1,39 @@
 import type { RuntimeDefinition } from './defs.ts';
 
+export interface OpenCodeStepUsage {
+  finish_reason: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  reasoning_tokens: number | null;
+  cache_read_tokens: number | null;
+}
+
+const finishReasons = new Set(['stop', 'length', 'tool-calls', 'content-filter', 'error', 'other', 'unknown', 'aborted', 'insufficient_system_resource']);
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 /** One parser per child process: the public-event bridge and CLI completion both
  * describe the same text part. Reconcile by stable IDs, never shared global state
  * or text equality (distinct parts may legitimately contain identical text). */
-export function createOpenCodeStreamParser(parse: RuntimeDefinition['parseLine']): RuntimeDefinition['parseLine'] {
+export function createOpenCodeStreamParser(
+  parse: RuntimeDefinition['parseLine'], onStep?: (usage: OpenCodeStepUsage) => void,
+): RuntimeDefinition['parseLine'] {
   const parts = new Map<string, { text: string; complete: boolean }>();
   return line => {
     let event;
     try { event = JSON.parse(line); } catch { return parse(line); }
     if (!event || typeof event !== 'object') return parse(line);
+    // An opt-in observer keeps CLI metadata off the chat wire. Never pass the raw frame.
+    if (onStep && event.type === 'step_finish') {
+      const reason = event.part?.reason;
+      const tokens = event.part?.tokens;
+      onStep({
+        finish_reason: finishReasons.has(reason) ? reason : 'unknown',
+        input_tokens: count(tokens?.input), output_tokens: count(tokens?.output),
+        reasoning_tokens: count(tokens?.reasoning), cache_read_tokens: count(tokens?.cache?.read),
+      });
+    }
     const delta = event.type === 'mathmover_text_delta';
     if (!delta && event.type !== 'text') return parse(line);
     const sessionId = event.sessionID;

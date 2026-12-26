@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { opencode } from '../src/defs.ts';
+import { createOpenCodeStreamParser, type OpenCodeStepUsage } from '../src/opencode-stream.ts';
 
 const delta = (text: string, partID = 'part', messageID = 'message') => JSON.stringify({
   type: 'mathmover_text_delta', sessionID: 'session', messageID, partID, delta: text,
@@ -10,6 +11,24 @@ const complete = (text: string, id = 'part', messageID = 'message') => JSON.stri
 const parser = () => opencode.createLineParser!();
 
 describe('OpenCode public text stream', () => {
+  it('reports only safe step metadata without changing public usage events', () => {
+    const steps: OpenCodeStepUsage[] = [];
+    const parse = createOpenCodeStreamParser(opencode.parseLine, step => steps.push(step));
+    const finish = (reason: string, tokens?: unknown) => JSON.stringify({ type: 'step_finish',
+      part: { reason, tokens, text: 'private', sessionID: 'private' } });
+    const line = finish('tool-calls', { input: 50, output: 10, reasoning: 0, cache: { read: 20 } });
+    expect(parse(line)).toEqual(parser()(line));
+    parse(finish('length', { input: 100, output: 32000, reasoning: 30000 }));
+    parse(finish('stop'));
+    parse(finish('private', { input: -1, output: 'private', reasoning: 2.5 }));
+    expect(steps).toEqual([
+      { finish_reason: 'tool-calls', input_tokens: 50, output_tokens: 10, reasoning_tokens: 0, cache_read_tokens: 20 },
+      { finish_reason: 'length', input_tokens: 100, output_tokens: 32000, reasoning_tokens: 30000, cache_read_tokens: null },
+      { finish_reason: 'stop', input_tokens: null, output_tokens: null, reasoning_tokens: null, cache_read_tokens: null },
+      { finish_reason: 'unknown', input_tokens: null, output_tokens: null, reasoning_tokens: null, cache_read_tokens: null },
+    ]);
+  });
+
   it('forwards fragments immediately and omits the repeated CLI completion', () => {
     const parse = parser();
     expect(parse(delta('第一'))).toEqual({ kind: 'text-delta', text: '第一', messageId: 'message' });

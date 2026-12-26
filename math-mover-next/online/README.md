@@ -29,7 +29,9 @@ Vercel 项目根目录：`math-mover-next/online`。
 
 OpenCode Console 的 `*-free` 模型是例外：免费层要求请求由 OpenCode 本身发出，因此当接口地址为 `opencode.ai` 时，在线版会跳过 loopback 图片代理，让 OpenCode 直接携带图片请求模型。其他供应商仍使用临时公网图片 URL 的代理路径。
 
-内置 DeepSeek V4.1 Flash Free 固定使用 `low` 思考强度，不向用户提供档位选择。用户切换到自己的模型时使用该供应商自己的默认值，避免发送不支持的推理字段。
+内置 DeepSeek V4.1 Flash Free 固定使用 `low` 思考强度。仅当默认模型为 `opencode.ai` 的 `deepseek-v4.1-flash-free` 且使用 `openai-chat` 时，单次模型调用的输出上限为 32,000 tokens。其他模型和用户自带接口保留 8,192 的上限。自带接口使用供应商默认的思考强度。
+
+排查中断时，在 Vercel 中按请求 ID 查看 `online.step` 和 `online.run`。前者记录每个 OpenCode `step_finish` 的序号、结束原因及输入、输出、推理、缓存读取的 token 数，后者汇总本轮状态并保留最后一步。`length` 表示模型报告长度限制，`stop` 表示正常停止，`tool-calls` 表示进入工具调用。各计数沿用 CLI 的统计口径，缺失时为 `null`，不记录题目、工具参数或推理内容。没有收到结束帧时无法推断该步的结束原因。
 
 在线版的题图输入保持与本机一致：题图随首轮请求直接交给内置 Agent，由同一个 Agent 完成读题、计算并通过原有 MathMover MCP 执行构造。`online/` 的模型代理只负责把内联图片转成供应商可读取的临时公网 URL，不额外拆出题目预分析或构造规划步骤。
 
