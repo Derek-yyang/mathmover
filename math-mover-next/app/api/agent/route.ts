@@ -29,6 +29,7 @@ import { loadByokConfig, isByokRunnable } from '@/lib/byok-store';
 import { fetchByokModels } from '@/lib/byok-probe';
 import { buildByokRuntime, sameByokConnection } from '@/lib/server/byok-runtime';
 import { buildSystemBrief } from '@/lib/server/system-brief';
+import { agentTimeouts, composeAgentPrompt } from '@/lib/server/agent-prompt';
 import { isSameLocalOrigin } from '@/lib/server/same-origin';
 import { readFreshDetectionCache, writeDetectionCache, type DetectedRuntime } from '@/lib/server/detection-cache';
 import { constructionPath, ensureConstructionDraft, ensureMcpConfig, workspaceDir } from '@/lib/server/workspace';
@@ -55,21 +56,6 @@ function findRepoRoot(): string {
 
 const REPO_ROOT = findRepoRoot();
 const DAEMON_URL = process.env.MATHMOVER_DAEMON_URL ?? 'http://127.0.0.1:8788';
-
-/**
- * 首轮的标题指令 —— 拼在稳定前缀**之后**的每轮切片里，只发一次。
- *
- * 课件名走正文标记（`<mm-title>`），宿主剥掉、用户看不见；见 agent-runtime 的
- * title-marker.ts。为什么不用工具参数：`ggb_apply` 是「每完成一段就调一次」的高频动作，
- * 标题挂上去就得反复重说；而且某轮 agent 一次工具都没调时，标题永远拿不到。
- */
-const TITLE_DIRECTIVE =
-  '【这一轮额外做一件事】在正常回答之前，先在正文最前面输出一次标题标记：\n' +
-  '<mm-title>标题</mm-title>\n' +
-  '规则：2–8 字；**概括用户这条消息要做什么**（不是概括你画成了什么——标题命名的是「请求」，' +
-  '多轮微调后也不该变）；用用户的语言；不要引号、不要 markdown、不要结尾标点。' +
-  '输出完标记就直接开始正常回答，不要向用户提这件事。';
-
 
 /**
  * 解析要用哪个 agent。
@@ -255,36 +241,11 @@ export async function POST(req: Request): Promise<Response> {
     ? { ...body, sessionId: undefined, restartFromHistory: true } : body;
   const priorTurns = agentRequestHistory(historyRequest, def.recomposesHistory === true && !resumesSession(def));
   const transcript = priorTurns.length ? buildTranscript(priorTurns) : '';
-  // 纯图发题（没打字）：不伪造用户话语，如实说只发了图片。
-  const userTurn = prompt || '（只发了题目图片，没写文字——请直接看图理解题意并作图）';
-
-  // 简报只发首轮（对齐 OpenDesign 的 request / continuation 二分）：
-  //  真会话续接时模型自带上一轮的简报——再发一遍会在上下文里累积多份，
-  //  每轮都重读，越聊越贵。内置位（OpenCode）也有原生会话，同一条规则。
-  const isContinuation = Boolean(resumeSessionId);
-  const head = isContinuation ? '' : buildSystemBrief(REPO_ROOT);
-
-  // 工作稿路径**按课件而异**（`<dataDir>/workspaces/<课件id>/`），不进稳定简报——
-  // 那会破坏 cache 前缀。单起一行、每轮都带：体积小，而 agent 每次动笔都要它。
-  // 实测没说清时会满仓库找位置，一次白烧 12 次工具调用。
-  // 无课件 id 时落 `_default`（workspaceDir 的兜底），与 daemon 同一套规则。
-  // 上面已预建空工作稿，避免新课件首轮读取失败；已有草稿不会被覆盖。
-  const pathLine = `工作稿路径：${constructionPath(coursewareKey)}（写构造就写进这个绝对路径，别处写的 daemon 读不到）`;
-
-  // 首轮 = 既没有前序轮次，也没有可续的原生会话。编辑历史轮次（restartFromHistory）带着
-  // 前序，不算首轮——那种轮次不该重新命名课件。
-  const isFirstTurn = priorTurns.length === 0 && !body.sessionId;
-
-  const parts: string[] = [];
-  if (head) parts.push(head);
-  // 标题指令**只在首轮**、且拼在稳定前缀**之后**（每轮切片）。
-  // 塞进稳定前缀有两个坏处：① 每轮都要求生成标题（模型会每轮自作主张吐标记）；
-  // ② 移动缓存前缀，每轮都 miss（OpenDesign 为此专门把同类指令放切片里，注释写明过）。
-  // 稳定规则段里另有一句「只在被明确要求时才输出标记」，管住不自作主张。
-  if (isFirstTurn) parts.push(TITLE_DIRECTIVE);
-  if (transcript) parts.push(`## 此前的对话（供延续语境，不要复述）\n${transcript}`);
-  parts.push(`${pathLine}\n\n用户现在说：\n${userTurn}`);
-  const composedPrompt = parts.join('\n\n---\n\n');
+  const composedPrompt = composeAgentPrompt({
+    brief: resumeSessionId ? '' : buildSystemBrief(REPO_ROOT),
+    firstTurn: priorTurns.length === 0 && !body.sessionId,
+    transcript, draftPath: constructionPath(coursewareKey), text: prompt,
+  });
 
   // 流建立前到的事件先排队（runAgent 启动时就会吐「# 启动 …」）
   const queued: AgentEvent[] = [];
@@ -342,8 +303,7 @@ export async function POST(req: Request): Promise<Response> {
       },
       // 长任务保护：**静默**超时与**首输出**硬顶（语义见 run.ts / defs.ts）。
       // per-agent 推荐值在定义上，环境变量仍优先（运维要压测时不用改代码）。
-      inactivityTimeoutMs: Number(process.env.MATHMOVER_AGENT_INACTIVITY_TIMEOUT_MS ?? def.inactivityTimeoutMs ?? 180_000),
-      firstOutputTimeoutMs: Number(process.env.MATHMOVER_AGENT_FIRST_OUTPUT_TIMEOUT_MS ?? def.firstOutputTimeoutMs ?? 0),
+      ...agentTimeouts(def),
       onEvent: (e) => sink(e),
     });
   } catch (error) {

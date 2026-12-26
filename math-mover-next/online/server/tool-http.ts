@@ -20,7 +20,8 @@ export async function listenTools(tools: ToolsLike) {
       }
       const commands = body.commands;
       if (commands !== undefined && (!Array.isArray(commands) || commands.some(c => typeof c !== 'string'))) throw new Error('Invalid commands');
-      const opts = { png: body.png !== false, incremental: body.incremental === true };
+      // Undefined lets GgbTools choose a pure append, just like the local daemon.
+      const opts = { png: body.png !== false, incremental: typeof body.incremental === 'boolean' ? body.incremental : undefined };
       if (req.method === 'GET' && url.pathname === '/api/state') reply(200, await tools.getState({ png: url.searchParams.get('png') !== '0' }));
       else if (req.method === 'POST' && url.pathname === '/api/apply') reply(200, await tools.apply(commands as string[] | undefined, opts));
       else if (req.method === 'GET' && url.pathname === '/api/construction') reply(200, await tools.readConstruction());

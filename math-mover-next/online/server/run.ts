@@ -5,12 +5,15 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { del } from '@vercel/blob';
-import { GgbTools, DEFAULT_TOOLS_CONFIG, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
+import { GgbTools, DEFAULT_TOOLS_CONFIG, readConstructionFile, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
 import { listenTools } from './tool-http';
 import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, openCodePaths,
   runAgent, opencode, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
   type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
 import { buildSystemBrief } from '@/lib/server/system-brief';
+import { agentTimeouts, composeAgentPrompt } from '@/lib/server/agent-prompt';
+import { redactAgentError } from '@/lib/agent-diagnostics';
+import { RunOutcome } from './run-outcome';
 import { resolveRunConfig } from './config';
 import { normalizeOnlineReasoningEffort, ONLINE_REASONING_EFFORTS } from '../model-config';
 import { CanvasChannel } from './channel';
@@ -92,17 +95,15 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
   let providerProxy: Awaited<ReturnType<typeof listenProviderProxy>> | undefined;
   const uploadedImageUrls: string[] = [];
   let deadline: ReturnType<typeof setTimeout> | undefined;
-  let failureMessage = '';
-  let consecutiveToolErrors = 0;
+  const outcome = new RunOutcome();
+  let timedOut = false;
   const cancel = () => { handle?.cancel(); };
-  const failRun = (message: string) => {
-    if (!failureMessage) failureMessage = message;
-    handle?.cancel();
-  };
   signal.addEventListener('abort', cancel, { once: true });
   try {
     const toolsConfig = { ...DEFAULT_TOOLS_CONFIG, workdir };
-    writeConstructionFile(toolsConfig, checked.commands);
+    const draftPath = writeConstructionFile(toolsConfig, checked.commands);
+    if (!draftPath) throw new Error('无法创建本轮绘图工作稿。');
+    const initialDraft = readConstructionFile(toolsConfig);
     const directProvider = usesOpenCodeFreeTier(cfg);
     if (checked.images.length && !directProvider && !process.env.BLOB_READ_WRITE_TOKEN) {
       throw new Error('题图临时存储未配置，暂时只能发送文字。');
@@ -117,7 +118,7 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     const env = createOpenCodeEnvironment(directory);
     // Do not pass deployment credentials unrelated to this run into the Agent.
     for (const key of Object.keys(env)) {
-      if (/^(?:VERCEL_|MATHMOVER_ONLINE_|AWS_|.*(?:TOKEN|SECRET|API_KEY|PASSWORD)$)/i.test(key)) env[key] = undefined;
+      if (/^(?:VERCEL_|MATHMOVER_ONLINE_|AWS_|KV_|REDIS_|UPSTASH_|.*(?:TOKEN|SECRET|API_KEY|PASSWORD)$)/i.test(key)) env[key] = undefined;
     }
     statusPlugin = createOpenCodeStatusPlugin(openCodePaths(directory).temp);
     const config = JSON.parse(buildOpenCodeConfigContent({
@@ -134,37 +135,40 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     })!);
     config.permission = { ...config.permission, external_directory: 'deny', webfetch: 'deny' };
     const extractor = createTitleExtractor();
-    const publish = (event: AgentEvent) => {
-      // Tool inputs/results contain images and file contents. The UI needs only progress metadata.
-      if (event.kind === 'raw' || event.kind === 'session' || event.kind === 'thinking') return;
-      for (const e of extractor.push(event)) {
-        channel.send({ type: 'event', event: e.kind === 'tool-call' ? { kind: e.kind, name: e.name, toolCallId: e.toolCallId }
-          : e.kind === 'tool-result' ? { kind: e.kind, toolCallId: e.toolCallId, isError: e.isError } : e });
-        if (e.kind === 'tool-result') {
-          consecutiveToolErrors = e.isError ? consecutiveToolErrors + 1 : 0;
-          if (consecutiveToolErrors >= 2) {
-            failRun('连续两次工具调用失败，本轮已停止。请缩小题目范围，或换用工具调用更稳定的模型。');
-          }
-        }
-      }
+    const forward = (e: AgentEvent) => {
+      outcome.observe(e);
+      // Child close is a stream boundary. Confirm the exit code and board before sending done.
+      if (e.kind === 'done') return;
+      channel.send({ type: 'event', event: e.kind === 'tool-call' ? { kind: e.kind, name: e.name, toolCallId: e.toolCallId }
+        : e.kind === 'tool-result' ? { kind: e.kind, toolCallId: e.toolCallId, isError: e.isError }
+        : e.kind === 'error' ? { ...e, message: redactAgentError(e.message) } : e });
     };
-    const history = checked.history.length ? `此前对话：\n${buildTranscript(checked.history)}\n\n` : '';
-    const prompt = `${buildSystemBrief(assetRoot)}\n\n${history}` +
-      `工作稿路径：${path.join(workdir, 'construction.ggb.txt')}\n` +
-      '回答最前面先输出一次 <mm-title>2至8字标题</mm-title>，随后正常回答。\n' +
-      `用户现在说：\n${checked.text || '请根据题图构建动态图形。'}`;
+    const publish = (event: AgentEvent) => {
+      if (event.kind === 'raw' || event.kind === 'session' || event.kind === 'thinking') return;
+      for (const e of extractor.push(event)) forward(e);
+    };
+    const prompt = composeAgentPrompt({ brief: buildSystemBrief(assetRoot), draftPath, text: checked.text,
+      firstTurn: !checked.history.length,
+      transcript: checked.history.length ? buildTranscript(checked.history) : '' });
     signal.throwIfAborted();
     handle = runAgent({ def: opencode, prompt, cwd: workdir, images: checked.images,
       mcpConfigPath: path.join(directory, 'unused-mcp.json'),
-      reasoningEffort,
+      model: cfg.model, reasoningEffort,
       env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), [OPENCODE_BYOK_API_KEY_ENV]: cfg.apiKey,
         MATHMOVER_WINDOW_ID: '', MATHMOVER_COURSEWARE_ID: '' },
-      inactivityTimeoutMs: 120000, firstOutputTimeoutMs: 90000, onEvent: publish });
-    deadline = setTimeout(() => failRun('本次生成达到体验时限，请缩小题目范围后继续。'), 280000);
-    await handle.done;
-    for (const event of extractor.flush()) channel.send({ type: 'event', event });
-    if (failureMessage) throw new Error(failureMessage);
+      ...agentTimeouts(opencode), onEvent: publish });
+    deadline = setTimeout(() => { timedOut = true; cancel(); }, 280_000);
+    const { exitCode } = await handle.done;
+    clearTimeout(deadline);
+    signal.throwIfAborted();
+    for (const event of extractor.flush()) forward(event);
+    const draft = readConstructionFile(toolsConfig);
+    const applied = channel.lastMutation === 'reset' ? [] : channel.snapshot?.commands ?? initialDraft;
+    const pendingDraft = draft.length !== applied.length || draft.some((line, i) => line !== applied[i]);
+    const done = outcome.finish(channel, exitCode, pendingDraft, timedOut);
+    if (done) channel.send({ type: 'event', event: { kind: 'done', resultText: done.resultText } });
   } finally {
+    console.info('online.run', outcome.summary(channel, signal.aborted));
     clearTimeout(deadline); signal.removeEventListener('abort', cancel);
     if (signal.aborted) handle?.cancel();
     statusPlugin?.cleanup();

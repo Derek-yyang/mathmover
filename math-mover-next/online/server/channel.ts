@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { RawState } from '@mathmover/ggb-core';
+import type { RawApplyResult, RawState } from '@mathmover/ggb-core';
 import { nextSnapshot } from '../../../packages/daemon/src/bridge-snapshot';
 
 export interface Socket {
@@ -17,6 +17,10 @@ export class CanvasChannel {
   constructor(socket: Socket) { this.socket = socket; }
   get connected() { return this.live && this.socket.readyState === 1; }
   snapshot: RawState | null = null;
+  // A tool event alone cannot establish that the browser actually updated the board.
+  applied = 0;
+  lastMutation: 'apply' | 'reset' | undefined;
+  failedLines = 0;
   send(message: unknown) { if (this.connected) this.socket.send(JSON.stringify(message)); }
   call<T>(op: string, args?: unknown, timeout = 20000): Promise<T> {
     if (!this.connected) return Promise.reject(new Error('画板连接已断开。'));
@@ -31,6 +35,14 @@ export class CanvasChannel {
       this.pending.set(id, {
         resolve: value => {
           this.snapshot = nextSnapshot(this.snapshot, op, value);
+          if (op === 'apply' && this.snapshot) {
+            this.applied++;
+            this.lastMutation = 'apply';
+            this.failedLines = (value as RawApplyResult).failedFirstPass?.length ?? 0;
+          } else if (op === 'reset') {
+            this.lastMutation = 'reset';
+            this.failedLines = 0;
+          }
           resolve(value as T);
         },
         reject, timer,

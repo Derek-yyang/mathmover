@@ -1,5 +1,5 @@
 export interface AgentDiagnostic {
-  kind: 'detection' | 'unavailable' | 'authentication' | 'launch' | 'communication' | 'quota' | 'rate_limit' | 'unknown';
+  kind: 'detection' | 'unavailable' | 'authentication' | 'launch' | 'communication' | 'quota' | 'rate_limit' | 'incomplete' | 'unknown';
   title: string;
   guidance: string;
   detail: string;

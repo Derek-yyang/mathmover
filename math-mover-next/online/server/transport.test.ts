@@ -77,6 +77,10 @@ it('serves the existing MCP HTTP contract without exposing other runs or a cours
     expect(await fetch(`${url}/api/construction`).then(r => r.json())).toEqual(['B=(1,1)']);
     await fetch(`${url}/api/apply`, { method: 'POST', body: JSON.stringify({ png: false, incremental: true }) });
     expect(apply).toHaveBeenCalledWith(undefined, { png: false, incremental: true });
+    await fetch(`${url}/api/apply`, { method: 'POST', body: '{}' });
+    expect(apply).toHaveBeenLastCalledWith(undefined, { png: true, incremental: undefined });
+    await fetch(`${url}/api/apply`, { method: 'POST', body: JSON.stringify({ incremental: false }) });
+    expect(apply).toHaveBeenLastCalledWith(undefined, { png: true, incremental: false });
     expect((await fetch(`${url}/api/state`, { headers: { Origin: 'https://evil.example' } })).status).toBe(403);
     expect((await fetch(new URL('/api/state', url))).status).toBe(403);
     expect((await fetch(`${url}/api/coursewares`)).status).toBe(404);

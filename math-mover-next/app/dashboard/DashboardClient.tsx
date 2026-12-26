@@ -14,7 +14,7 @@ import { beginGgbRestore } from '@/lib/ggb-graphics-state';
 import { attachGgbBridge } from '@/lib/ggb-bridge';
 import type { GgbConnectionStatus } from '@/lib/ggb-connection';
 import { agentFailure, agentResponseError } from '@/lib/agent-diagnostics';
-import { finishExecution, updateToolProgress, toolStepLabel } from '@/lib/agent-progress';
+import { finishExecution, retryStatus, updateToolProgress, toolStepLabel } from '@/lib/agent-progress';
 import { metaFromToolCall, mergeRunMeta } from '@/lib/agent-run-meta';
 import {
   AgentChatMessage,
@@ -540,10 +540,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
           switch (ev.kind) {
             case 'retry': {
               if (sawError || sawDone) break;
-              const retry = typeof ev.retryAt === 'number' && Number.isFinite(ev.retryAt) && ev.retryAt > 0 &&
-                typeof ev.attempt === 'number' && Number.isInteger(ev.attempt) && ev.attempt > 0
-                ? { retryAt: ev.retryAt, attempt: ev.attempt, reason: ev.reason === 'rate_limit' ? 'rate_limit' as const : 'unavailable' as const }
-                : undefined;
+              const retry = retryStatus(ev);
               patch(m => ({ ...m, meta: { ...m.meta, retry } }));
               waitingForRetry = Boolean(retry);
               setLoadingStatusText(retry ? '等待模型服务重试…' : '等待 Agent 回复…');

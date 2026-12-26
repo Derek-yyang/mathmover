@@ -24,7 +24,7 @@ export default function AgentDiagnosticNotice({ diagnostic, onRescan, detecting 
           {inMessage ? <ErrorPrimitive.Message className="block font-medium text-[var(--mm-text-amber-900)]">{title}</ErrorPrimitive.Message>
             : <p role="alert" className="font-medium text-[var(--mm-text-amber-900)]">{title}</p>}
           <p className="mt-1 break-words text-[var(--mm-text-stone-700)]">{diagnostic.guidance}</p>
-          {!providerError && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+          {!providerError && diagnostic.kind !== 'incomplete' && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
             <button type="button" disabled={detecting} onClick={onRescan}
               className="rounded py-1 font-medium text-[var(--mm-text-emerald-800)] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mm-border-emerald-700)] disabled:cursor-not-allowed disabled:text-[var(--mm-text-stone-600)]">
               {detecting ? '正在检测…' : '重新检测'}
@@ -35,10 +35,10 @@ export default function AgentDiagnosticNotice({ diagnostic, onRescan, detecting 
               查看配置指引<ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             </a>}
           </div>}
-          <details className="mt-2">
+          {diagnostic.detail !== diagnostic.guidance && <details className="mt-2">
             <summary className="cursor-pointer rounded text-xs text-[var(--mm-text-stone-700)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mm-border-emerald-700)]">错误详情（已做常见凭据脱敏）</summary>
             <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded bg-[var(--mm-surface)]/70 p-2 font-mono text-xs leading-5 text-[var(--mm-text-stone-700)]">{diagnostic.detail}</pre>
-          </details>
+          </details>}
         </div>
       </div>
     </Root>

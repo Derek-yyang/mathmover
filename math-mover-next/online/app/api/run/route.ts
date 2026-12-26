@@ -1,6 +1,7 @@
 import { upgradeWebSocketCompat } from '../../../server/vercel-websocket';
 import { CanvasChannel, type Socket } from '../../../server/channel';
 import { runOnline, probeOnlineRuntime, validateRun, type RunInput } from '../../../server/run';
+import { IncompleteRunError } from '../../../server/run-outcome';
 import { publicConfig } from '../../../server/config';
 import { clientIpFromHeaders, consumeFreeRun, freeRunQuotaMessage } from '../../../server/quota';
 import { redactAgentError } from '@/lib/agent-diagnostics';
@@ -45,7 +46,9 @@ export async function GET(req: Request) {
         : message.type === 'start' ? startRun()
           : Promise.reject(new Error('未知请求。'));
       void task.catch(error => {
-        if (!controller.signal.aborted) channel.send({ type: 'event', event: { kind: 'error', message: redactAgentError(error instanceof Error ? error.message : '生成服务异常。') } });
+        if (!controller.signal.aborted) channel.send({ type: 'event', event: { kind: 'error',
+          incomplete: error instanceof IncompleteRunError,
+          message: redactAgentError(error instanceof Error ? error.message : '生成服务异常。') } });
       }).finally(() => { channel.send({ type: 'finished' }); ws.close(1000, 'finished'); });
     });
     channel.send({ type: 'ready' });

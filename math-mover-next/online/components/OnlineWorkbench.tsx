@@ -13,7 +13,9 @@ import { useGgbSession } from '@/hooks/useGgbSession';
 import { useGgbGraphics } from '@/hooks/useGgbGraphics';
 import { attachGgbBridge } from '@/lib/ggb-bridge';
 import { prepareAgentImages } from '@/lib/agent-image-payload';
-import { finishExecution, updateToolProgress } from '@/lib/agent-progress';
+import { finishExecution, retryStatus, updateToolProgress } from '@/lib/agent-progress';
+import { agentFailure } from '@/lib/agent-diagnostics';
+import type { RawApplyResult } from '@mathmover/ggb-core';
 import { appendActivityText, classifyActivityText, recordActivityTool, settleActivity } from '@/lib/agent-activity';
 import type { OnlineModelConfig } from '../model-config';
 import type { PickableModel } from '@/components/dashboard/ComposerModelPicker';
@@ -257,9 +259,28 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
     const startedAt = Date.now();
     const patch = (update: (message: AgentChatMessage) => AgentChatMessage) => setMessages(previous => previous.map(message => message.id === assistantId ? update(message) : message));
     let sawDone = false; let sawError = false; let streamed = false;
-    const report = (message: string) => { sawError = true; patch(value => ({ ...value, meta: { ...value.meta, errorMessage: message, status: 'error' } })); };
-    const consume = (event: AgentEvent) => {
+    let waitingForRetry = false;
+    const report = (message: string, code?: 'quota_exhausted', incomplete = false) => {
+      if (sawError) return;
+      sawError = true;
+      const diagnostic = incomplete
+        ? { kind: 'incomplete' as const, title: '本轮未完成', guidance: message, detail: message }
+        : agentFailure({ stage: 'runtime', message, code });
+      patch(value => ({ ...value, meta: { ...value.meta, retry: undefined, errorMessage: diagnostic.detail, diagnostic, status: 'error' } }));
+    };
+    const consume = (event: AgentEvent & { incomplete?: boolean }) => {
+      if (waitingForRetry && ['text', 'text-delta', 'tool-call', 'tool-result'].includes(event.kind)) {
+        waitingForRetry = false;
+        patch(value => ({ ...value, meta: { ...value.meta, retry: undefined } }));
+      }
       switch (event.kind) {
+        case 'retry': {
+          if (sawError || sawDone) break;
+          const retry = retryStatus(event);
+          waitingForRetry = Boolean(retry);
+          patch(value => ({ ...value, meta: { ...value.meta, retry } }));
+          break;
+        }
         case 'title': if (title === '未命名课件') onTitle(id, event.title); break;
         case 'text-delta': streamed = true; patch(value => appendActivityText(value, event)); break;
         case 'text': if (!streamed) patch(value => appendActivityText(value, event, true)); streamed = false; break;
@@ -273,8 +294,8 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
             const step = execution.steps.find(step => step.toolCallId === event.toolCallId);
             return step ? recordActivityTool(next, step.id, event.kind === 'tool-call') : next;
           }); break;
-        case 'error': report(event.message); break;
-        case 'done': sawDone = true; patch(value => settleActivity(value, event.resultText)); break;
+        case 'error': report(event.message, event.code, event.incomplete); break;
+        case 'done': sawDone = true; patch(value => settleActivity(value, sawError ? undefined : event.resultText)); break;
       }
     };
     try {
@@ -308,6 +329,13 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
             try {
               if (!transport.current) throw new Error('画板尚未就绪。');
               const payload = await transport.current(data.op, data.args);
+              if (data.op === 'apply' && !controller.signal.aborted && !finished) {
+                const result = payload as RawApplyResult;
+                const commands = [...result.state.commands];
+                patch(value => ({ ...value, meta: { ...value.meta, commands, auditResult: result.audit } }));
+              } else if (data.op === 'reset' && !controller.signal.aborted && !finished) {
+                patch(value => ({ ...value, meta: { ...value.meta, commands: [], auditResult: null } }));
+              }
               if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'canvas-result', id: data.id, payload }));
             } catch (error) {
               if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'canvas-result', id: data.id, error: error instanceof Error ? error.message : '画板执行失败。' }));
@@ -325,7 +353,7 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
       const status = controller.signal.aborted ? 'stopped' : sawError || !sawDone ? 'error' : 'completed';
       patch(value => {
         const settled = settleActivity(value);
-        return { ...settled, meta: { ...settled.meta, status,
+        return { ...settled, meta: { ...settled.meta, status, retry: undefined,
           execution: value.meta?.execution ? finishExecution(value.meta.execution, status, Date.now()) : undefined } };
       });
       socketRef.current?.close(); socketRef.current = null; abortRef.current = null; sending.current = false;

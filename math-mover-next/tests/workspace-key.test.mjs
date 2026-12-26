@@ -45,5 +45,5 @@ test('课件 id 由请求体传入，并转成 agent 的环境变量；同步草
   assert.match(route, /MATHMOVER_COURSEWARE_ID: coursewareKey \?\? ''/);
   assert.match(proxy, /'x-mathmover-courseware'/);
   // 工作稿路径必须报给 agent（它靠这一行知道往哪写），且按课件算
-  assert.match(route, /const pathLine = `工作稿路径：\$\{constructionPath\(coursewareKey\)\}/);
+  assert.match(route, /composeAgentPrompt\(\{[^}]*draftPath: constructionPath\(coursewareKey\)/);
 });

@@ -21,21 +21,23 @@ vi.mock('@vercel/blob', () => ({
 }));
 import { runOnline } from './run';
 
-it('runs the bundled OpenCode, edits a temporary draft and applies it through the actual MCP child', async () => {
+it.each(['normal', 'tool-recovery', 'unapplied'] as const)('runs bundled OpenCode and the MCP child: %s', async scenario => {
   let draft = ''; let requests = 0; let step = 0;
   const provider = http.createServer(async (req, res) => {
     let bytes = ''; for await (const chunk of req) bytes += chunk;
     const body = JSON.parse(bytes); requests++;
     const prompt = body.messages?.find((message: any) =>
       message.role === 'user' && typeof message.content === 'string' && message.content.includes('工作稿路径：'));
-    const match = prompt?.content.match(/工作稿路径：([^\n]+)/);
+    const match = prompt?.content.match(/工作稿路径：([^\n]+?construction\.ggb\.txt)（写构造/);
     if (match) draft = match[1].trim();
     const applyTool = body.tools?.find((t: any) => t.function.name.endsWith('ggb_apply'))?.function.name;
     let tool: { name: string; arguments: string } | undefined;
-    if (applyTool && step === 0) { step++; tool = { name: 'write', arguments: JSON.stringify({ filePath: draft, content: 'E: x^2/9+y^2/4=1\nP=Point(E)\n' }) }; }
-    else if (applyTool && step === 1) { step++; tool = { name: applyTool, arguments: '{}' }; }
+    const failures = scenario === 'tool-recovery' ? 2 : 0;
+    if (applyTool && step < failures) { step++; tool = { name: 'read', arguments: JSON.stringify({ filePath: `${draft}.missing${step}` }) }; }
+    else if (applyTool && step === failures) { step++; tool = { name: 'write', arguments: JSON.stringify({ filePath: draft, content: 'E: x^2/9+y^2/4=1\nP=Point(E)\n' }) }; }
+    else if (applyTool && step === failures + 1 && scenario !== 'unapplied') { step++; tool = { name: applyTool, arguments: '{}' }; }
     const message = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${step}`, type: 'function', function: tool }] }
-      : { role: 'assistant', content: '<mm-title>椭圆动点</mm-title>图形已构建。' };
+      : { role: 'assistant', content: scenario === 'unapplied' ? '' : '<mm-title>椭圆动点</mm-title>图形已构建。' };
     const completion = { id: `completion_${requests}`, object: 'chat.completion', created: 1, model: 'fixture', choices: [{ index: 0, message, finish_reason: tool ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
     if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(completion)); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -59,7 +61,18 @@ it('runs the bundled OpenCode, edits a temporary draft and applies it through th
   const channel = new CanvasChannel(socket);
   const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 45000);
   try {
-    await runOnline(channel, { text: '创建一个椭圆和动点。' }, controller.signal);
+    const run = runOnline(channel, { text: '创建一个椭圆和动点。' }, controller.signal);
+    if (scenario === 'unapplied') {
+      await expect(run).rejects.toThrow('尚未应用到画板');
+      expect(applied).toEqual([]);
+      expect(events.some(e => e.event?.kind === 'done')).toBe(false);
+      expect(events.some(e => e.event?.name === 'write')).toBe(true);
+      await expect(fs.access(draft)).rejects.toThrow();
+      return;
+    }
+    await run;
+    if (scenario === 'tool-recovery') expect(events.filter(e => e.event?.isError)).toHaveLength(2);
+    expect(events.filter(e => e.event?.kind === 'done')).toHaveLength(1);
     expect(requests).toBeGreaterThanOrEqual(3);
     expect(applied).toContain('P=Point(E)');
     expect(events.some(e => e.type === 'event' && e.event.kind === 'title')).toBe(true);

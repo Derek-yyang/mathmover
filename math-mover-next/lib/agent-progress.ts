@@ -15,6 +15,13 @@ export interface AgentExecution {
   steps: AgentToolStep[];
 }
 
+export function retryStatus(event: { retryAt?: number | null; attempt?: number; reason?: string }) {
+  const { retryAt, attempt } = event;
+  if (typeof retryAt !== 'number' || !Number.isFinite(retryAt) || retryAt <= 0 ||
+      typeof attempt !== 'number' || !Number.isInteger(attempt) || attempt < 1) return undefined;
+  return { retryAt, attempt, reason: event.reason === 'rate_limit' ? 'rate_limit' as const : 'unavailable' as const };
+}
+
 // Arguments/results may contain screenshots, credentials and large payloads.
 // Keep only observed activity metadata, not raw tool data, in chat state.
 export function updateToolProgress(execution: AgentExecution, event: {
