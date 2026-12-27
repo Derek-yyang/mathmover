@@ -30,6 +30,10 @@ interface PiInput {
 
 // Provider errors can contain request headers, submitted images or complete response bodies.
 function safeError(message: string) {
+  // A provider can return HTTP 429 for a usage cap as well as transient throttling.
+  if (/\bFreeUsageLimitError\b|\bfree usage limit reached\b/i.test(message)) {
+    return new PiAgentError('模型服务商返回免费用量已达上限，请检查该服务的免费额度或访问条件。', 'quota_exhausted');
+  }
   if (/\b402\b|insufficient[_ ](?:quota|balance)|quota[_ ]exhausted/i.test(message)) return new PiAgentError('模型服务的可用额度已用尽。', 'quota_exhausted');
   if (/\b(401|403)\b|unauthorized|forbidden/i.test(message)) return new PiAgentError('模型服务拒绝访问，请检查 API Key 和模型权限。');
   if (/\b429\b|rate.?limit/i.test(message)) return new PiAgentError('模型服务暂时限流，请稍后重试。');

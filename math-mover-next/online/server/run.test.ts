@@ -47,6 +47,11 @@ async function withModel(sequence: Array<Call | string>, run: (requests: ModelRe
     requests.push(JSON.parse(body));
     const step = sequence[requests.length - 1];
     if (step === undefined) { res.writeHead(400).end(); return; }
+    if (step === 'FreeUsageLimitError' || step === 'RateLimitError' || step === 'Forbidden') {
+      res.writeHead(step === 'Forbidden' ? 403 : 429, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: step, message: `private provider detail ${fixture.key}` }));
+      return;
+    }
     const call = typeof step !== 'string';
     const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${requests.length}`, type: 'function', function: step }] }
       : { role: 'assistant', content: step === 'length' ? '' : step };
@@ -70,6 +75,22 @@ async function withModel(sequence: Array<Call | string>, run: (requests: ModelRe
 
 it('checks bundled knowledge without contacting a model', async () => {
   expect(await probeOnlineRuntime()).toEqual({ version: PI_VERSION, knowledgeReady: true });
+});
+
+it.each([
+  ['FreeUsageLimitError', '免费用量已达上限', 'quota_exhausted'],
+  ['RateLimitError', '暂时限流', undefined],
+  ['Forbidden', '拒绝访问', undefined],
+] as const)('classifies the actual provider refusal %s without leaking the response or retrying', async (type, expected, code) => {
+  const { channel, messages } = canvas();
+  await withModel([type], async requests => {
+    const run = runOnline(channel, { text: '测试' }, AbortSignal.timeout(30000), async () => {});
+    await expect(run).rejects.toMatchObject({ message: expect.stringContaining(expected), code });
+    await expect(run).rejects.not.toThrow(/private provider detail|temporary-test-credential/);
+    expect(requests).toHaveLength(1);
+    expect(messages.some(m => m.event?.kind === 'done')).toBe(false);
+    expect(channel.applied).toBe(0);
+  });
 });
 
 it('rejects invalid input, cancellation and exhausted quota before contacting a model', async () => {
