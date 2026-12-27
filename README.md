@@ -34,7 +34,7 @@ MathMover 是一个面向中学数学的桌面工作台。输入题目文字或�
 - **GeoGebra 2D / 3D**：覆盖函数与图像、平面几何、解析几何、立体几何四类题目。
 - **修改现有图形**：Agent 可以先读取对象、滑块和画布截图，再针对当前结果继续修改。
 - **本机优先**：daemon 只监听 `127.0.0.1`，模型密钥、课件和版本记录都保存在本机。
-- **接入自己的 Agent**：桌面端内置 OpenCode，也可以选择本机已经安装的 Claude Code、Codex 或 dsh。
+- **接入自己的 Agent**：桌面端内置 Pi Agent Core，也可以选择本机已经安装的 Claude Code、Codex 或 dsh。
 - **使用自己的模型 API**：在设置中填写接口格式、API 端点、密钥和模型；请求直接发往你选择的模型服务。
 
 ## 下载
@@ -131,7 +131,8 @@ math-mover-next/         Next 工作台与产品首页
 math-mover-next/site/    Cloudflare Pages 官网静态构建入口
 math-mover-next/online/  独立部署的在线体验工作台
 math-mover-next/functions/  安装包下载与自动更新代理
-packages/agent-runtime/  Claude Code、Codex、dsh、OpenCode 的运行时适配
+math-mover-next/lib/server/pi-agent.ts  桌面与在线版共用的内置 Pi 入口
+packages/agent-runtime/  Claude Code、Codex、dsh 适配与共用事件协议
 packages/dsh-runtime/    DeepSeek Harness 的 MathMover profile
 packages/ggb-core/       GeoGebra 命令目录、SOP、校验与语义检查
 packages/daemon/         本地 daemon、WebSocket、MCP 工具面与课件存储
@@ -146,7 +147,7 @@ docs/history/            已完成迁移、旧评测体系与早期架构决策
 
 ## 数据与隐私
 
-桌面端无需 MathMover 账号，模型请求由桌面端直接发往你配置的 API 服务或本机 Agent。独立的在线体验版通过服务器运行 Agent，课件和聊天记录仅保留在当前页面，刷新后清空。部分模型接口需要临时上传题图和画板截图并生成公网链接，详见[在线体验的数据处理说明](./math-mover-next/online/README.md)。
+桌面端无需 MathMover 账号，模型请求由桌面端直接发往你配置的 API 服务或本机 Agent。独立的在线体验版通过服务器运行 Agent，课件和聊天记录保存在浏览器的 IndexedDB 中。题图和画板截图随模型请求发送给所选服务，详见[在线体验的数据处理说明](./math-mover-next/online/README.md)。
 
 以下内容保存在 Windows 的 `%LOCALAPPDATA%\MathMover`，或 Mac 的 `~/Library/Application Support/MathMover`：
 
@@ -162,7 +163,7 @@ docs/history/            已完成迁移、旧评测体系与早期架构决策
 - 支持 Windows x64 和 macOS Apple 芯片；Intel Mac 和 Linux 暂未提供安装包。
 - Windows 安装包尚未签名；Mac 版仅有本地签名，尚未经过 Apple 公证，首次打开可能需要用户批准。
 - Mac 0.0.4 及更早版本需手动安装一次新版，之后可自动更新；首次安装仍可能需要系统批准打开。
-- 内置 OpenCode 不需要额外安装，但仍需配置可用的模型 API。
+- 内置 Pi Agent Core 无需另装 CLI。请配置支持工具调用的模型 API，图片题另需视觉输入支持。旧课件使用已保存的对话与画板继续工作。
 - 外部 Claude Code、Codex 和 dsh 需要用户自行安装并登录。
 - GeoGebra 资源会随桌面端一起打包，因此安装包体积较大。
 - 生成质量仍取决于题目、Agent、模型和 SOP。复杂题可能需要继续对话修改。
@@ -213,10 +214,10 @@ npx vitest run mobile/test
 
 ## 致谢
 
-MathMover 建立在 [GeoGebra](https://www.geogebra.org/)、[Model Context Protocol](https://modelcontextprotocol.io/)、[OpenCode](https://opencode.ai/)、[Claude Code](https://www.anthropic.com/claude-code)、[Codex](https://openai.com/codex/) 和 [Next.js](https://nextjs.org/) 之上。
+MathMover 建立在 [GeoGebra](https://www.geogebra.org/)、[Model Context Protocol](https://modelcontextprotocol.io/)、[Pi](https://github.com/earendil-works/pi)、[Claude Code](https://www.anthropic.com/claude-code)、[Codex](https://openai.com/codex/) 和 [Next.js](https://nextjs.org/) 之上。
 
 ## License
 
 MathMover 的原创源代码采用 [MIT License](./LICENSE)，Copyright (c) 2026 Derek Yang。`packages/dsh-runtime` 中包含来自 DeepSeek Harness 的上游代码，该部分继续适用 Apache-2.0。
 
-GeoGebra、Electron、OpenCode 及其他第三方组件继续适用各自的许可证。尤其是 GeoGebra，其应用目前仅允许免费用于非商业用途，商业使用需要单独取得授权。详见 [Third-party notices](./THIRD_PARTY_NOTICES.md)。
+GeoGebra、Electron、Pi 及其他第三方组件继续适用各自的许可证。尤其是 GeoGebra，其应用目前仅允许免费用于非商业用途，商业使用需要单独取得授权。详见 [Third-party notices](./THIRD_PARTY_NOTICES.md)。

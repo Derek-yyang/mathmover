@@ -14,7 +14,7 @@ import { API_FORMATS, DEFAULT_API_FORMAT, isApiFormat, fetchByokConfig, fetchByo
 // ⚠ 从**具体模块**引，不要从 `@mathmover/agent-runtime` 包入口引：包入口会把
 // 整个运行时（含用 `node:fs` 的 claude-env.ts）拖进浏览器 bundle，编译直接失败。
 // 这个模块只依赖 api-format.ts，是纯数据/纯函数，客户端安全（同 byok-config.ts 的引法）。
-import { effectiveReasoningLevels, normalizeReasoningLevels, reasoningDialect, REASONING_LEVEL_VOCABULARY } from '../../../packages/agent-runtime/src/opencode-config.ts';
+import { effectiveReasoningLevels, normalizeReasoningLevels, reasoningDialect, REASONING_LEVEL_VOCABULARY } from '../../../packages/agent-runtime/src/reasoning.ts';
 import { ReasoningEffortSelector } from './ReasoningEffortSelector';
 import { effortDisplay } from '@/lib/agent-picker';
 import { useAgentRuntimeState } from '../dashboard/AgentRuntimeState';
@@ -129,7 +129,7 @@ export default function ByokSettings({ onDraftStateChange }: { onDraftStateChang
     if (effortDraft && !effectiveReasoningLevels(levels).includes(effortDraft)) setEffortDraft(undefined);
     onDraftStateChange?.({ dirty: loaded && isDirty(baseUrl, model, apiKey, apiFormat, levels), saving: false });
   };
-  // 生效的档位：**存空 = 用默认那三个**（与 opencode 自己的默认一致）
+  // 未指定档位列表时使用应用默认值。
   // 读的是 ref 不是 state：连点几个开关时，state 还没重渲染，用 state 会算出
   // 过期结果（实测点出过重复的 high）。ref 在每次写入时同步更新。
   const levels = effectiveReasoningLevels(reasoningLevels);

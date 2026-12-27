@@ -68,7 +68,7 @@ Local integration changes:
   still owned by the existing AgentRuntimeProvider.
 
 - The API format field reuses the same Select and dialog portal boundary. Its
-  four protocol choices are shared with the server-side OpenCode configuration;
+  four protocol choices are shared with the server-side Pi provider configuration;
   the browser does not import any SDK. Missing legacy values default to Chat
   Completions. Format edits participate in the existing unsaved-draft guard and
   invalidate test results; tests use the saved format's model-list API/auth,

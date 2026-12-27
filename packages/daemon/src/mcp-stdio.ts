@@ -49,7 +49,7 @@ async function main(): Promise<void> {
   // createMcpServer 内部会注册 ggb_get_state / ggb_apply（含行级与动点自洽自查）/ ggb_reset，
   // 以及知识供给三件套。工作稿的读写不再是 MCP 工具——agent 自带 Read/Edit
   //（2026-10-18：那对兜底工具随自研 BYOK 循环一起删了）。
-  await serveStdio(tools as never, { name: 'mathmover', version: '0.1.0' }, {
+  await serveStdio(tools, { name: 'mathmover', version: '0.1.0' }, {
     rootDir: findAssetRoot(),
   });
 }

@@ -1,6 +1,5 @@
 /**
- * 内置 Agent（OpenCode）的端点配置接口 —— BYOK：端点与密钥由用户自带，
- * 运行时随应用内置（2026-10-18 起那是个自带的 OpenCode，不再是自研循环）。
+ * 内置 Agent 的端点配置接口。Pi 随应用内置，端点与密钥由用户提供。
  *
  * GET：掩码视图（apiFormat / baseUrl / model / apiKeyConfigured / apiKeyTail）——
  * **完整 key 永不回传**（对齐 OpenDesign 的 apiKeyConfigured + 尾 4 位模式）。
@@ -14,7 +13,6 @@ import { loadByokConfig, maskByokConfig, mergeByokConfig, saveByokConfig, type B
 import { probeByokConfig } from '@/lib/byok-probe';
 import { readCachedRuntime, updateCachedRuntime } from '@/lib/server/detection-cache';
 import { buildByokRuntime, sameByokConnection } from '@/lib/server/byok-runtime';
-import { opencode, resolveRuntimeTarget } from '@mathmover/agent-runtime';
 import { isSameLocalOrigin } from '@/lib/server/same-origin';
 import { isApiFormat } from '../../../../packages/agent-runtime/src/api-format.ts';
 import { ByokKeyScopeError } from '@/lib/byok-key-scope';
@@ -48,11 +46,9 @@ export async function POST(req: Request): Promise<Response> {
     model: typeof body.model === 'string' ? body.model : undefined,
     reasoningLevels: typeof body.reasoningLevels === 'string' ? body.reasoningLevels : undefined,
   };
-  const binaryAvailable = Boolean(resolveRuntimeTarget(opencode));
   let view;
   try {
     if (body.verify === true) {
-      if (!binaryAvailable) return Response.json({ error: '内置 Agent 缺失，请重新安装 MathMover 后再试。' }, { status: 503 });
       const candidate = mergeByokConfig(previous, draft);
       const result = await probeByokConfig(candidate, fetch, { signal: req.signal });
       if (req.signal.aborted) return new Response(null, { status: 499 });
@@ -69,7 +65,7 @@ export async function POST(req: Request): Promise<Response> {
     throw error;
   }
   const config = loadByokConfig(root);
-  const runtime = buildByokRuntime(config, binaryAvailable,
+  const runtime = buildByokRuntime(config,
     sameByokConnection(previous, config) ? readCachedRuntime('byok')?.models : undefined);
   updateCachedRuntime(runtime);
   // Return canonical runtime metadata together with the masked configuration.

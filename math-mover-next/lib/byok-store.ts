@@ -1,5 +1,5 @@
 /**
- * 内置 Agent（OpenCode）的端点配置仓 —— **应用数据目录**（对齐 OpenDesign 的
+ * 内置 Agent 的端点配置仓 —— **应用数据目录**（对齐 OpenDesign 的
  * 密钥模型：key 交给本机应用保管，界面只回显掩码）。
  *
  * 形态（桌面化前置）：配置存 <dataDir>/byok.json，与课件库同属用户的本机资产；
@@ -22,11 +22,11 @@ export interface ByokConfig {
   apiKey: string;
   model: string;
   /**
-   * 推理档位清单（用户手填，逗号分隔，如 `low,high`）。空 = 不提供档位。
+   * 推理档位清单（用户手填，逗号分隔，如 `low,high`）。空值使用应用默认选项。
    *
    * 为什么是手填：档位是各家 provider 私有的，端点上也读不到（`/models` 只给 id）。
    * 我们**不自造**一套通用档位，也不假装知道——用户按自己服务商的文档填，
-   * 我们只负责把它变成请求体里的 `reasoning_effort`（通道见 opencode-config.ts）。
+   * 服务端按接口格式传递选中的档位（通道见 reasoning.ts）。
    */
   reasoningLevels: string;
 }

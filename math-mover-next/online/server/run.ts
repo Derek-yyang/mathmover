@@ -2,22 +2,15 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { del } from '@vercel/blob';
-import { GgbTools, DEFAULT_TOOLS_CONFIG, readConstructionFile, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
-import { listenTools } from './tool-http';
-import { buildOpenCodeConfigContent, createOpenCodeEnvironment, createOpenCodeStatusPlugin, createOpenCodeStreamParser, openCodePaths,
-  runAgent, opencode, resolveRuntimeTarget, validateImages, buildTranscript, createTitleExtractor, OPENCODE_BYOK_API_KEY_ENV,
-  type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
+import { validateImages, type AgentEvent, type TranscriptTurn } from '@mathmover/agent-runtime';
+import { GgbTools, DEFAULT_TOOLS_CONFIG, writeConstructionFile } from '../../../packages/daemon/src/tools.ts';
 import { buildSystemBrief } from '@/lib/server/system-brief';
-import { agentTimeouts, composeAgentPrompt } from '@/lib/server/agent-prompt';
+import { runPiAgent, PiAgentError } from '@/lib/server/pi-agent';
+import { PI_VERSION } from '@/lib/server/pi-version';
 import { redactAgentError } from '@/lib/agent-diagnostics';
-import { RunOutcome } from './run-outcome';
 import { resolveRunConfig } from './config';
-import { normalizeOnlineReasoningEffort, ONLINE_REASONING_EFFORTS } from '../model-config';
-import { CanvasChannel } from './channel';
-import { listenProviderProxy } from './provider-proxy';
+import { normalizeOnlineReasoningEffort } from '../model-config';
+import type { CanvasChannel } from './channel';
 import { MAX_HISTORY_CHARS, MAX_HISTORY_TURNS } from '../history';
 
 export interface RunInput {
@@ -29,44 +22,16 @@ export interface RunInput {
   reasoningEffort?: unknown;
 }
 
-/**
- * OpenCode's free Console models are only available to requests made by the
- * OpenCode runtime itself. A loopback image bridge makes the request originate
- * from our server instead, which the provider rejects as an external client.
- */
-function usesOpenCodeFreeTier(config: ReturnType<typeof resolveRunConfig>): boolean {
-  if (config.apiFormat !== 'openai-chat' || !config.model.endsWith('-free')) return false;
-  try {
-    return new URL(config.baseUrl).hostname === 'opencode.ai';
-  } catch {
-    return false;
-  }
-}
-
-export function hostedOutputLimit(config: ReturnType<typeof resolveRunConfig>, isDefault: boolean) {
-  return isDefault && config.model === 'deepseek-v4.1-flash-free' && usesOpenCodeFreeTier(config)
-    ? 32_000 : undefined;
-}
-
 function assetDirectory() {
   const found = ['runtime', 'online/runtime', 'math-mover-next/online/runtime'].map(relative => path.resolve(process.cwd(), relative))
-    .find(candidate => existsSync(path.join(candidate, 'mcp.cjs')));
-  if (!found) throw new Error('云端运行资源缺失，请重新部署。');
+    .find(candidate => existsSync(path.join(candidate, 'ggb_commands.json')) && existsSync(path.join(candidate, 'skills')));
+  if (!found) throw new Error('云端绘图知识资源缺失，请重新部署。');
   return found;
 }
 
-/** Deployment smoke check; no provider request or credentials required. */
+/** No provider request or credentials are needed for a deployment smoke check. */
 export async function probeOnlineRuntime() {
-  const target = resolveRuntimeTarget(opencode);
-  if (!target) throw new Error('云端内置 Agent 可执行文件缺失。');
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mathmover-probe-'));
-  try {
-    const { stdout } = await promisify(execFile)(target.command, [...target.prefixArgs, '--version'], {
-      env: createOpenCodeEnvironment(directory, { NODE_ENV: process.env.NODE_ENV ?? 'production' }),
-      timeout: 15000, maxBuffer: 64000, windowsHide: true,
-    });
-    return { version: stdout.trim(), knowledgeReady: buildSystemBrief(assetDirectory()).length > 0 };
-  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  return { version: PI_VERSION, knowledgeReady: buildSystemBrief(assetDirectory(), true).length > 0 };
 }
 
 export function validateRun(input: RunInput) {
@@ -83,110 +48,56 @@ export function validateRun(input: RunInput) {
   return { text, images: images.images, commands: input.commands ?? [], history: input.history ?? [] };
 }
 
-/** Everything here belongs to one run and is discarded after exit. No courseware store or shared OpenCode DB. */
-export async function runOnline(channel: CanvasChannel, input: RunInput, signal: AbortSignal) {
+/** One in-process Agent per connection. No native sessions, model credentials or canvas state shared between runs. */
+export async function runOnline(channel: CanvasChannel, input: RunInput, signal: AbortSignal, authorizeDefault: () => Promise<void>) {
   const checked = validateRun(input);
-  const cfg = resolveRunConfig(input.provider);
-  const outputTokenLimit = hostedOutputLimit(cfg, input.provider === undefined);
-  // The hosted experience is fixed at low. User-owned models keep their provider default.
-  const reasoningEffort = input.provider === undefined
-    ? normalizeOnlineReasoningEffort(input.reasoningEffort)
-    : undefined;
+  const provider = resolveRunConfig(input.provider);
   signal.throwIfAborted();
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mathmover-online-'));
-  const workdir = path.join(directory, 'work');
-  let http: Awaited<ReturnType<typeof listenTools>> | undefined;
-  let handle: ReturnType<typeof runAgent> | undefined;
-  let statusPlugin: ReturnType<typeof createOpenCodeStatusPlugin> | undefined;
-  let providerProxy: Awaited<ReturnType<typeof listenProviderProxy>> | undefined;
-  const uploadedImageUrls: string[] = [];
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const outcome = new RunOutcome();
-  let timedOut = false;
-  const cancel = () => { handle?.cancel(); };
-  signal.addEventListener('abort', cancel, { once: true });
+  const hosted = input.provider === undefined;
+  if (hosted) await authorizeDefault();
+  signal.throwIfAborted();
+  const root = assetDirectory();
+  const workdir = await fs.mkdtemp(path.join(os.tmpdir(), 'mathmover-online-'));
+  const started = Date.now();
+  const timeout = AbortSignal.timeout(280_000);
+  const runSignal = AbortSignal.any([signal, timeout]);
+  const stopCalls = () => channel.cancelPending();
+  runSignal.addEventListener('abort', stopCalls, { once: true });
+  const counts = { steps: 0, tools: 0, toolErrors: 0 };
+  let done = false;
+  const onEvent = (event: AgentEvent) => {
+    if (runSignal.aborted || event.kind === 'raw' || event.kind === 'session' || event.kind === 'thinking') return;
+    if (event.kind === 'usage') {
+      console.info('online.step', { step: ++counts.steps, input_tokens: event.inputTokens ?? null, output_tokens: event.outputTokens ?? null });
+    }
+    if (event.kind === 'tool-call') counts.tools++;
+    if (event.kind === 'tool-result' && event.isError) counts.toolErrors++;
+    if (event.kind === 'done') done = true;
+    // Only forward progress metadata. Tool inputs, board reports and pictures stay off the chat stream.
+    channel.send({ type: 'event', event: event.kind === 'tool-call' ? { kind: event.kind, name: event.name, toolCallId: event.toolCallId }
+      : event.kind === 'tool-result' ? { kind: event.kind, toolCallId: event.toolCallId, isError: event.isError }
+      : event.kind === 'error' ? { ...event, message: redactAgentError(event.message) } : event });
+  };
   try {
-    const toolsConfig = { ...DEFAULT_TOOLS_CONFIG, workdir };
-    const draftPath = writeConstructionFile(toolsConfig, checked.commands);
-    if (!draftPath) throw new Error('无法创建本轮绘图工作稿。');
-    const initialDraft = readConstructionFile(toolsConfig);
-    const directProvider = usesOpenCodeFreeTier(cfg);
-    if (checked.images.length && !directProvider && !process.env.BLOB_READ_WRITE_TOKEN) {
-      throw new Error('题图临时存储未配置，暂时只能发送文字。');
-    }
-    if (!directProvider) {
-      providerProxy = await listenProviderProxy(cfg, url => uploadedImageUrls.push(url));
-    }
-    const tools = new GgbTools(channel, toolsConfig);
-    http = await listenTools(tools);
-    const assetRoot = assetDirectory();
-    const mcpEntry = path.join(assetRoot, 'mcp.cjs');
-    const env = createOpenCodeEnvironment(directory);
-    // Do not pass deployment credentials unrelated to this run into the Agent.
-    for (const key of Object.keys(env)) {
-      if (/^(?:VERCEL_|MATHMOVER_ONLINE_|AWS_|KV_|REDIS_|UPSTASH_|.*(?:TOKEN|SECRET|API_KEY|PASSWORD)$)/i.test(key)) env[key] = undefined;
-    }
-    statusPlugin = createOpenCodeStatusPlugin(openCodePaths(directory).temp);
-    const config = JSON.parse(buildOpenCodeConfigContent({
-      outputTokenLimit,
-      provider: {
-        ...cfg,
-        baseUrl: providerProxy?.url ?? cfg.baseUrl,
-        reasoningLevels: ONLINE_REASONING_EFFORTS.map(level => level.id),
-      },
-      statusPluginUrl: statusPlugin.url,
-      mcp: { command: process.execPath, args: [mcpEntry], env: {
-        MATHMOVER_DAEMON_URL: http.url, MATHMOVER_ROOT: assetRoot,
-        MATHMOVER_WINDOW_ID: '', MATHMOVER_COURSEWARE_ID: '',
-      } },
-    })!);
-    config.permission = { ...config.permission, external_directory: 'deny', webfetch: 'deny' };
-    const extractor = createTitleExtractor();
-    const forward = (e: AgentEvent) => {
-      outcome.observe(e);
-      // Child close is a stream boundary. Confirm the exit code and board before sending done.
-      if (e.kind === 'done') return;
-      channel.send({ type: 'event', event: e.kind === 'tool-call' ? { kind: e.kind, name: e.name, toolCallId: e.toolCallId }
-        : e.kind === 'tool-result' ? { kind: e.kind, toolCallId: e.toolCallId, isError: e.isError }
-        : e.kind === 'error' ? { ...e, message: redactAgentError(e.message) } : e });
-    };
-    const publish = (event: AgentEvent) => {
-      if (event.kind === 'raw' || event.kind === 'session' || event.kind === 'thinking') return;
-      for (const e of extractor.push(event)) forward(e);
-    };
-    const prompt = composeAgentPrompt({ brief: buildSystemBrief(assetRoot), draftPath, text: checked.text,
-      firstTurn: !checked.history.length,
-      transcript: checked.history.length ? buildTranscript(checked.history) : '' });
-    signal.throwIfAborted();
-    const def = { ...opencode, createLineParser: () => createOpenCodeStreamParser(opencode.parseLine, step => outcome.recordStep(step)) };
-    handle = runAgent({ def, prompt, cwd: workdir, images: checked.images,
-      mcpConfigPath: path.join(directory, 'unused-mcp.json'),
-      model: cfg.model, reasoningEffort,
-      env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), [OPENCODE_BYOK_API_KEY_ENV]: cfg.apiKey,
-        MATHMOVER_WINDOW_ID: '', MATHMOVER_COURSEWARE_ID: '' },
-      ...agentTimeouts(opencode), onEvent: publish });
-    deadline = setTimeout(() => { timedOut = true; cancel(); }, 280_000);
-    const { exitCode } = await handle.done;
-    clearTimeout(deadline);
-    signal.throwIfAborted();
-    for (const event of extractor.flush()) forward(event);
-    const draft = readConstructionFile(toolsConfig);
-    const applied = channel.lastMutation === 'reset' ? [] : channel.snapshot?.commands ?? initialDraft;
-    const pendingDraft = draft.length !== applied.length || draft.some((line, i) => line !== applied[i]);
-    const done = outcome.finish(channel, exitCode, pendingDraft, timedOut);
-    if (done) channel.send({ type: 'event', event: { kind: 'done', resultText: done.resultText } });
+    runSignal.throwIfAborted();
+    const config = { ...DEFAULT_TOOLS_CONFIG, workdir };
+    if (!writeConstructionFile(config, checked.commands)) throw new Error('无法创建本轮绘图工作稿。');
+    await runPiAgent({
+      root, provider, tools: new GgbTools(channel, config),
+      text: checked.text, images: checked.images, history: checked.history,
+      reasoningEffort: hosted ? normalizeOnlineReasoningEffort(input.reasoningEffort) : undefined,
+      maxTokens: 8192, signal: runSignal, onEvent,
+    });
+    runSignal.throwIfAborted();
+  } catch (error) {
+    if (timeout.aborted) throw new PiAgentError('本次生成达到体验时限，请缩小题目范围后继续。');
+    throw error;
   } finally {
-    console.info('online.run', { ...outcome.summary(channel, signal.aborted), outputLimitOverride: outputTokenLimit ?? null });
-    clearTimeout(deadline); signal.removeEventListener('abort', cancel);
-    if (signal.aborted) handle?.cancel();
-    statusPlugin?.cleanup();
-    await providerProxy?.close();
-    http?.server.closeAllConnections();
-    if (http) await new Promise<void>(resolve => http!.server.close(() => resolve()));
-    if (uploadedImageUrls.length) {
-      try { await del(uploadedImageUrls); } catch { /* Best-effort cleanup for unreachable temporary images. */ }
-    }
-    // directory is the mkdtemp result, never supplied by a client.
-    await fs.rm(directory, { recursive: true, force: true });
+    runSignal.removeEventListener('abort', stopCalls);
+    const reason = signal.aborted ? 'cancelled_or_disconnected' : timeout.aborted ? 'deadline' : done ? 'completed' : 'incomplete';
+    console.info('online.run', { reason, elapsedMs: Date.now() - started, ...counts,
+      applies: channel.applied, objects: channel.snapshot?.names?.length ?? null, failedLines: channel.failedLines });
+    // Only the private path returned by mkdtemp is removed, never user input.
+    await fs.rm(workdir, { recursive: true, force: true });
   }
 }

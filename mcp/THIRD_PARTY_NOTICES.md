@@ -28,7 +28,7 @@ third-party assets.
 - Node.js: MIT
 - Next.js: MIT
 - React: MIT
-- OpenCode: see the license distributed with the bundled OpenCode binary
+- Pi Agent Core, Pi AI and Pi Schema (`@earendil-works`): MIT, https://github.com/earendil-works/pi
 - Model Context Protocol SDK: MIT
 - `ws`: MIT
 - Tailwind CSS: MIT

@@ -2,6 +2,8 @@
 
 输入：已定义的一维路径 pathObj；弧段分支输入圆/椭圆 conicC 上的合法端点 U、V。
 
+题图或文字要求“拖动点”时，用单参数 `Point(pathObj)`。函数只取区间时，先定义 `g = Function(f, a, b)`，再用 `P = Point(g)`，后续长度、面积和文字引用 P。追加中点或标签时保留原来的动点定义。用 `Point(g, 0.5)` 设置初始位置会固定路径参数，改用 `SetCoords(P, x0, f(x0))` 放到区间内部。仅在需要滑块或参数驱动时使用下方滑块写法。
+
 <!-- example: motion-path-free -->
 ```ggb
 P = Point(pathObj)

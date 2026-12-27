@@ -14,7 +14,7 @@ artifactName: ${productName}-${version}-Setup.${ext}
 win:
   icon: build-resources/icon.png
 
-# Apple 芯片分发包；Node/OpenCode/Next 均在同架构 Mac runner 上构建。
+# Apple 芯片分发包；Node 和 Next 原生依赖均在同架构 Mac runner 上构建。
 mac:
   icon: build-resources/icon.png
   category: public.app-category.education
@@ -95,8 +95,6 @@ extraResources:
     to: app
   - from: build/node
     to: node
-  - from: build/bin
-    to: bin
 
 asar: true
 npmRebuild: false

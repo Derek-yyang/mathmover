@@ -52,6 +52,9 @@ jobs:
       - name: Verify platform and update checks
         run: node --test desktop/scripts/*.test.cjs
 
+      - name: Verify Pi protocols without provider credentials
+        run: node scripts/verify-pi-api-formats.mjs
+
       - name: Build Next standalone + daemon assets
         working-directory: desktop
         run: npm run prepare:assets
@@ -65,9 +68,11 @@ jobs:
 
       - name: Smoke test packaged workbench
         timeout-minutes: 5
-        run: node desktop/scripts/verify.mjs
+        run: |
+          node scripts/verify-pi-online-build.mjs --desktop
+          node desktop/scripts/verify.mjs
 
-      - name: Verify bundled Agent with two mock conversation turns
+      - name: Verify Pi drawing and follow-up edit in the packaged Windows app
         timeout-minutes: 5
         run: node desktop/scripts/verify-agent.mjs
 
@@ -116,7 +121,7 @@ jobs:
       - name: Install desktop dependencies
         working-directory: desktop
         run: npm ci
-      - name: Verify platform selection and tray
+      - name: Verify desktop runtime assets and tray
         run: |
           node --test desktop/scripts/*.test.cjs
           node desktop/scripts/make-mac-icons.mjs
@@ -146,7 +151,7 @@ jobs:
         run: node desktop/scripts/verify.mjs desktop/release/mac-arm64/MathMover.app/Contents/MacOS/MathMover
         env:
           TMPDIR: ${{ runner.temp }}
-      - name: Verify bundled Agent with two mock conversation turns
+      - name: Verify Pi drawing and follow-up edit in the packaged Mac app
         timeout-minutes: 5
         run: node desktop/scripts/verify-agent.mjs desktop/release/mac-arm64/MathMover.app/Contents/MacOS/MathMover
         env:

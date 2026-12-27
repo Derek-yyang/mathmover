@@ -3,12 +3,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { API_FORMATS, opencode, runAgent, resolveRuntimeTarget, buildOpenCodeConfigContent, OPENCODE_BYOK_API_KEY_ENV } from '../packages/agent-runtime/src/index.ts';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { API_FORMATS } from '../packages/agent-runtime/src/api-format.ts';
 
-// Real bundled OpenCode, loopback model fixtures only. No real keys or daemon calls.
-process.chdir(fileURLToPath(new URL('../math-mover-next', import.meta.url)));
-assert(resolveRuntimeTarget(opencode), 'bundled OpenCode is installed');
+// Load the same server entry as both workbenches, with a loopback-only provider.
+const root = path.resolve(import.meta.dirname, '..');
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-pi-formats-'));
+const tools = { readConstruction: async () => [] };
 const key = 'fixture-protocol-key', model = 'fixture-model', reply = 'PROTOCOL-OK';
 const seen = [];
 const response = { id: 'resp_fixture', object: 'response', created_at: 1, model, status: 'in_progress', output: [] };
@@ -52,41 +54,30 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 try {
+  await build({ entryPoints: [path.join(root, 'math-mover-next/lib/server/pi-agent.ts')],
+    platform: 'node', target: 'node24', format: 'esm', bundle: true, splitting: true,
+    outdir: sandbox, outExtension: { '.js': '.mjs' },
+    banner: { js: `import {createRequire as _cr} from 'node:module'; const require=_cr(import.meta.url);` } });
+  const { runPiAgent } = await import(pathToFileURL(path.join(sandbox, 'pi-agent.mjs')));
   for (const format of API_FORMATS) {
-    const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-api-format-'));
-    try {
       const baseUrl = `http://127.0.0.1:${server.address().port}/${format.id === 'gemini' ? 'v1beta' : 'v1'}`;
-      const config = buildOpenCodeConfigContent({ provider: { baseUrl, apiKey: key, model, apiFormat: format.id } });
       const start = seen.length;
       let text = '';
-      const errors = [];
-      const handle = runAgent({
-        def: opencode, model, prompt: 'Reply with PROTOCOL-OK.', cwd: sandbox,
-        mcpConfigPath: path.join(sandbox, 'unused-mcp.json'),
-        env: {
-          OPENCODE_CONFIG_CONTENT: config,
-          [OPENCODE_BYOK_API_KEY_ENV]: key,
-          OPENCODE_CONFIG_DIR: sandbox,
-          XDG_CONFIG_HOME: sandbox,
-          XDG_DATA_HOME: path.join(sandbox, 'data'),
-          XDG_CACHE_HOME: path.join(sandbox, 'cache'),
-          XDG_STATE_HOME: path.join(sandbox, 'state'),
-          OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
-          OPENCODE_DISABLE_MODELS_FETCH: 'true',
-          OPENCODE_DISABLE_AUTOUPDATE: 'true',
-          OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-        },
-        inactivityTimeoutMs: 30_000, firstOutputTimeoutMs: 30_000,
+      const events = [];
+      await runPiAgent({ root, tools, text: 'Reply with PROTOCOL-OK.',
+        history: [{role:'user',content:'retained context'}], images: [], signal: AbortSignal.timeout(30000),
+        provider: { baseUrl, apiKey: key, model, apiFormat: format.id }, reasoningEffort: 'low',
         onEvent(event) {
           if (event.kind === 'text' || event.kind === 'text-delta') text += event.text;
-          if (event.kind === 'error') errors.push(event.message);
+          events.push(event);
         },
       });
-      const { exitCode } = await handle.done;
       const hits = seen.slice(start);
+      assert.equal(hits.length, 1);
       const expectedPath = { 'openai-chat': '/v1/chat/completions', 'openai-responses': '/v1/responses', anthropic: '/v1/messages', gemini: `/v1beta/models/${model}:streamGenerateContent` }[format.id];
       const hit = hits.find(hit => hit.url.split('?')[0] === expectedPath && hit.body.tools?.length);
-      assert(hit, `${format.id}: expected ${expectedPath} with tools, got ${JSON.stringify(hits.map(hit => ({ url: hit.url, keys: Object.keys(hit.body) })))}; ${errors.join('; ')}`);
+      assert(hit, `${format.id}: expected ${expectedPath} with tools, got ${JSON.stringify(hits.map(hit => ({ url: hit.url, keys: Object.keys(hit.body) })))}`);
+      assert(JSON.stringify(hit.body).includes('retained context'));
       assert.equal(hit.method, 'POST');
       if (format.id === 'anthropic') {
         assert.equal(hit.headers['x-api-key'], key);
@@ -100,19 +91,35 @@ try {
       } else {
         assert.equal(hit.headers.authorization, `Bearer ${key}`);
         assert.equal(hit.body.model, model);
+        assert.equal(format.id === 'openai-chat' ? hit.body.reasoning_effort : hit.body.reasoning.effort, 'low');
         assert(Array.isArray(format.id === 'openai-responses' ? hit.body.input : hit.body.messages));
         assert(hit.body.tools.some(tool => tool.type === 'function'));
       }
-      assert.equal(exitCode, 0, errors.join('; '));
-      assert.deepEqual(errors, []);
+      assert.equal(events.at(-1).kind, 'done');
       assert(text.includes(reply), `${format.id}: streamed text parsed, got ${text}`);
-      assert(!config.includes(key));
-      console.log(`PASS ${format.id}: real OpenCode request path, auth, message/tool serialization and streamed reply.`);
-    } finally {
-      fs.rmSync(sandbox, { recursive: true, force: true });
-    }
+      assert(!JSON.stringify(events).includes(key));
+      await runPiAgent({ root, tools, text: 'Reply with PROTOCOL-OK.', history: [], images: [],
+        signal: AbortSignal.timeout(30000), onEvent() {},
+        provider: { baseUrl, apiKey: '', model, apiFormat: format.id } });
+      const local = seen.at(-1);
+      for (const header of ['authorization', 'x-api-key', 'x-goog-api-key']) assert.equal(local.headers[header], undefined);
+      assert(!JSON.stringify(local).includes('local-no-auth'));
+      console.log(`PASS ${format.id}: Pi request path, auth, keyless mode, history, tools and streamed reply.`);
   }
+  for (const effort of [undefined, 'low', 'none', 'custom-level']) {
+    await runPiAgent({ root, tools, text: 'Reply with PROTOCOL-OK.', history: [], images: [],
+      signal: AbortSignal.timeout(30000), onEvent() {}, reasoningEffort: effort,
+      provider: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: key, model: 'deepseek-v4.1-flash-1214', apiFormat: 'openai-chat' } });
+    const { body } = seen.at(-1);
+    assert.equal(body.reasoning_effort, effort);
+    assert.equal(body.thinking?.type, !effort ? undefined : effort === 'none' ? 'disabled' : 'enabled');
+    assert.equal(body.max_tokens, 8192);
+    assert.equal(body.tools.length, 8);
+    assert(!JSON.stringify(body.messages).includes('绝对路径'));
+  }
+  console.log('PASS DeepSeek: provider default, low, none and a custom gateway effort.');
 } finally {
+  fs.rmSync(sandbox, { recursive: true, force: true });
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
 }

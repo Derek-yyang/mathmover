@@ -12,14 +12,11 @@ npm run prepare:assets      # Next 生产构建 + daemon 预编译 + 收集资�
 npx electron-builder --dir  # 产出 release/win-unpacked/MathMover.exe
 ```
 
-开发迭代：
+从仓库根目录运行以下验证脚本。开发时可在 `desktop/` 运行 `npm run dev` 直接启动 Electron。设置 `MATHMOVER_SKIP_NEXT=1` 后，`npm run prepare:assets` 会复用上一次的 Next 构建。修改内置 Pi、模型适配或工作台代码后需重新构建 Next。
 
-- `MATHMOVER_SKIP_NEXT=1 npm run prepare:assets` 跳过 Next 重建，只重打 daemon 与资产。
-- `npm run dev` 用 `desktop/build/` 直接起 Electron（不打包）。
-- `node scripts/verify.mjs`：启动 unpacked 应用，验证窗口、GeoGebra 实例与一次真实构造。
-- `node scripts/verify-agent.mjs`：本地 OpenAI 兼容 mock + 两轮对话，验证随包 OpenCode
-  与原生会话续接（第二轮请求里带着第一轮上下文）。
-- `node scripts/verify-tray.cjs`：用真实 Electron 验证关闭、托盘恢复、设置持久化、
+- `node desktop/scripts/verify.mjs` 检查打包资产、工作台启动、GeoGebra 构造以及内置 Pi 的可用状态。
+- `node desktop/scripts/verify-agent.mjs` 用本地 OpenAI 兼容模拟接口完成两轮作图。首轮画出线段，第二轮检查对话历史、读取原稿并追加中点，最后移动端点核对联动。全程使用临时数据目录和测试密钥。
+- `node desktop/scripts/verify-tray.cjs` 用真实 Electron 验证关闭、托盘恢复、设置持久化、
   图标加载失败回退和完全退出；数据使用独立临时目录。
 
 ## 安装形态
@@ -65,13 +62,13 @@ node desktop/scripts/verify-agent.mjs desktop/release/mac-arm64/MathMover.app/Co
 ```
 
 - **原生构建**：Node 直接使用构建机的二进制，Next 含原生依赖，因此必须在 arm64 Mac 上构建；不能在 Windows 上只加一个 `--arm64`。
-- **平台资源**：OpenCode 按系统与 CPU 同时筛选，复制后恢复执行权限；打包前执行 Node/OpenCode 版本探针。
+- **平台资源**　打包前检查随包 Node 的执行权限与版本、内置 Agent 的服务端路由、外部 CLI 的 MCP 入口及 dsh 配置模板。
 - **系统适配**：macOS 标题栏避让红黄绿按钮；菜单栏使用黑色透明模板 M 图标，随系统深浅色变化；原生编辑菜单支持复制粘贴。
 - **本机 Agent**：从 Finder 启动时读取登录 shell 的 PATH，并补充 Homebrew、`~/.local/bin` 等常见路径；随包 Node 优先用于 CLI 的脚本入口。
 - **数据目录**：默认 `~/Library/Application Support/MathMover`；测试脚本使用临时目录，避免读取或覆盖真实配置。
 - **签名与更新**：当前仅做 ad-hoc 本地签名，尚无 Developer ID 签名和 Apple 公证。下载后可能被 Gatekeeper 拦截；确认来源后可按 macOS「系统设置 → 隐私与安全性」的提示批准打开。不要关闭系统安全检查。
   0.0.5 起使用 Sparkle：启动 15 秒后检查正式更新，后台下载并验证签名，完成后提示重启；也可退出时安装。旧版需手动安装一次带 Sparkle 的新版。原生模块不可用时保留手动下载兜底。
-- **自动验证范围**：检查 .app 二进制架构/权限/签名、DMG 完整性、工作台启动与 GeoGebra 真实构造、随包 OpenCode 的两轮 mock 对话。下载到另一台 Mac 后的首次安装仍需人工验收。
+- **自动验证范围**　检查 .app 二进制架构、权限、签名、DMG 完整性、工作台启动与 GeoGebra 真实构造、内置 Pi 两轮作图。下载到另一台 Mac 后的首次安装仍需人工验收。
 
 ## 运行时布局（两平台共用）
 
@@ -79,10 +76,9 @@ node desktop/scripts/verify-agent.mjs desktop/release/mac-arm64/MathMover.app/Co
 
 | 目录 | 内容 | 为什么必须随包 |
 |---|---|---|
-| `next/` | Next standalone（`server.js`、`.next-desktop/static`、`public/`、`node_modules/`） | 生产服务；`public/vendor` 里有 GeoGebra |
+| `next/` | Next standalone（`server.js`、`.next-desktop/`、`public/`、`node_modules/`） | 工作台及 Pi Agent Core 在 Next 服务内运行，`public/vendor` 提供 GeoGebra |
 | `app/` | `MATHMOVER_ROOT`：`ggb_commands.json`、`skills/`、daemon 预编译入口、dsh patch | agent/daemon 运行时读这些资产 |
 | `node/` | Node 24 二进制 | daemon 用 `node:sqlite` + `.ts` 入口，Electron 自带的 Node 版本不保证 |
-| `bin/` | 自带的 opencode 二进制 | 内置 Agent 零安装可用的前提 |
 
 主进程（`src/main.cjs`）依次：
 
@@ -98,8 +94,7 @@ WebSocket 地址由 Next 服务端在每请求时按 `MATHMOVER_WS_URL` 注入
 自动弹出设置弹窗——普通用户需要先填端点/模型。只弹一次（数据目录落一个
 `.desktop-onboarded` 标记）。
 
-**首个版本默认 BYOK**：内置 OpenCode 负责"零安装运行"，但模型端点与 key 由用户自备；
-不提供免费代理/配额通道。设置弹窗里同时列出本机已装的 Claude Code / Codex / dsh 作为备选。
+**内置 Agent 默认使用 BYOK**。Pi Agent Core 随 Next 服务一起打包，用户配置模型端点与密钥后即可使用。内置 Agent 通过课件工作稿和当前窗口的画板操作绘图，多轮上下文取自课件的对话历史。选择已安装的 Claude Code、Codex 或 dsh 时，工作台仍会启动对应的本机 CLI，并通过 MCP stdio 提供绘图工具。
 
 菜单：`MathMover → 打开日志目录 / 复制诊断信息`，`帮助 → 关于`（含版本、端口、路径）；
 启动失败的错误框也带「打开日志目录」按钮。
@@ -209,8 +204,7 @@ Windows 版本目前**不做代码签名**。实际影响与应对：
 
 - **Windows x64 与 macOS arm64** 均提供安装包。Windows 安装器（NSIS）与自动更新链路已实测；Mac 已通过原生构建、工作台及 Agent 自动验证，并完成用户实机测试。两平台尚无开发者身份签名；Intel Mac 暂未支持。
 - **三个端口都是动态的**；页面的 WebSocket 地址经运行时 env 注入，不再依赖构建期常量。
-- 安装包体积目前约 **450 MB**（Next 186 + Node 88 + opencode 173 + Electron 运行时）。
-  opencode 只打一份非 baseline；GeoGebra 仍是完整 vendor。
+- `prepare:assets` 分别报告 Next、领域资产及 Node 的体积。GeoGebra 保留完整本地资源，安装包实际体积以各平台构建产物为准。
 - 内置 Agent 之外的 Claude Code / Codex / dsh 仍要求用户自己安装；没装时只是选择器里不可用。
 - 卸载/升级时的用户数据在 `%LOCALAPPDATA%\MathMover`，不随应用目录走。
 

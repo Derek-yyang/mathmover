@@ -47,6 +47,7 @@ export interface GeoGebraApi {
   getObjectType: (name: string) => string;
   getValueString?: (name: string) => string;
   isIndependent: (name: string) => boolean;
+  isMoveable?: (name: string) => boolean;
   setAnimating?: (name: string, flag: boolean) => void;
   startAnimation?: () => void;
   stopAnimation?: () => void;

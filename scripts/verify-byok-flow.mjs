@@ -6,14 +6,10 @@ import { stubConstructionDraft } from './lib/stub-construction.mjs';
 // BYOK 验收分两段：
 //  A. 浏览器 UI：设置表单保存（密钥进应用数据目录、界面只显示尾 4 位）+ 设置页切换 Agent；
 //  B. API 集成：配置写入 /api/byok 后直打 /api/agent 跑完整内置位通路——路由分支、
-//     mcp-stdio 工具闭环、NDJSON 事件、轮次语义。工具只用只读的 ggb_get_state，
+//     进程内 MCP 工具闭环、NDJSON 事件、轮次语义。工具只用只读的 ggb_get_state，
 //     不写画布、不写课件库、不调真实模型（假 LLM 端点在本脚本内起）。
 //
-// 2026-10-18 起内置位是**自带分发的 OpenCode**（不再是自研循环），三处随之改了：
-//  - 工具名在 opencode 那边是 `<server>_<工具>`，所以假 LLM 要回 `mathmover_ggb_get_state`；
-//  - 工具面里**没有** read/write_construction 了（agent 自带 Read/Edit）；
-//  - 端点收到的是 OpenAI 兼容的**完整 chunk 形状**（@ai-sdk/openai-compatible 会校验字段，
-//    旧循环是手写的所以吃最简 delta）。
+// 内置 Pi 的领域工具名以 mathmover_ 开头，另有仅访问当前工作稿的 read/write/edit。
 // 结束时还原配置；**还原放在 finally 里**——断言失败时也要还原，否则会把你自己的端点
 // 留在脚本起的那个假端点上。
 const calls = [];
@@ -21,9 +17,7 @@ const chunk = (delta, finish = null) => `data: ${JSON.stringify({
   id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 0, model: 'test-model',
   choices: [{ index: 0, delta, finish_reason: finish }],
 })}\n\n`;
-// ⚠ opencode 的**第一次请求不带 tools**（起会话标题那类旁路调用）。假模型必须按
-// 「这次请求带没带工具」来决定回什么——照着调用序号回，工具调用会落到那一次上被丢掉，
-// 真带工具的那轮反而拿到纯文本，于是永远走不到工具闭环（实测踩过）。
+// 连接测试与作图请求通过工具清单区分。
 let toolRounds = 0;
 const fakeLlm = http.createServer((req, res) => {
   let body = '';
@@ -68,6 +62,10 @@ let wroteKey = false;
 
 try {
   original = await fetch(byokUrl).then((r) => r.json());
+  if (original.apiKeyConfigured || original.baseUrl || original.model) {
+    original = null;
+    throw new Error('请使用临时空白数据目录运行此测试，避免覆盖用户配置。');
+  }
   assert.ok(original && typeof original.apiKeyConfigured === 'boolean', 'GET returns the masked shape');
   assert.ok(!('apiKey' in original), '完整 key 永不回传');
 
@@ -104,7 +102,7 @@ try {
     assert.ok(!(await (await fetch(byokUrl)).text()).includes('test-key'), 'masked view never leaks the key body');
   }
   // A2. 设置页能切到内置 Agent，聊天标题只展示当前名称
-  // 用前缀匹配而不是精确文案：卡片名会随产品文案变（「内置 Agent」/「内置 Agent（OpenCode）」）
+  // 用前缀匹配，允许产品文案变化。
   const useByok = page.getByRole('button', { name: /^使用 / });
   if (await useByok.count()) await useByok.first().click();
   await page.getByRole('button', { name: '关闭设置' }).click();
@@ -127,15 +125,14 @@ try {
   assert.ok(events.some((e) => e.kind === 'tool-result'), 'tool-result event streamed');
   assert.ok(events.some((e) => e.kind === 'done'), 'done event streamed');
 
-  // LLM 侧闭环：工具声明齐全（名字带 opencode 的 server 前缀）、回喂 role:'tool'、stream:true。
-  // 注意带工具的那次**未必是第一次调用**（opencode 先发一次不带工具的旁路请求）。
+  // 验证工具清单与模型回执。
   const toolCall = calls.find((c) => Array.isArray(c.tools) && c.tools.length > 0);
   assert.ok(toolCall, '至少一次请求声明了工具');
   const toolNames = toolCall.tools.map((t) => t.function?.name ?? t.name);
   for (const name of ['mathmover_ggb_get_state', 'mathmover_ggb_apply', 'mathmover_get_expert_prompt', 'mathmover_get_sop_cards']) {
     assert.ok(toolNames.includes(name), `tools declared: ${name}`);
   }
-  // 已删的那对兜底工具**不该**再出现（agent 自带 Read/Edit）
+  for (const name of ['read', 'write', 'edit']) assert.ok(toolNames.includes(name));
   assert.ok(!toolNames.some((n) => /read_construction|write_construction/.test(n ?? '')),
     'read/write_construction 已随自研循环删除，不该再声明给 agent');
   assert.equal(toolCall.stream, true, 'completions requested as a stream');
@@ -160,7 +157,7 @@ try {
 } finally {
   // 还原配置放 finally：断言失败时也要还原，否则会把你自己的端点留在假端点上。
   // key 仅在本次写过且原本没有时清除（掩码设计下已存 key 拿不回本体）。
-  try { await post({ baseUrl: original.baseUrl, model: original.model, apiKey: wroteKey ? null : undefined }); }
+  try { if (original) await post({ baseUrl: original.baseUrl, model: original.model, apiKey: wroteKey ? null : undefined }); }
   catch { /* 服务已停等：还原失败不该盖住原始失败 */ }
   await browser.close();
   fakeLlm.close();

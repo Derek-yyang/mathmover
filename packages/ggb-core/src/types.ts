@@ -123,8 +123,10 @@ export interface ObjectSummary {
   type: string;               // point / line / function / numeric / text / ...
   /** getValueString 结果；未定义对象会含 ? / undefined 标记 */
   value: string | null;
-  /** 是否自由对象（可拖动） */
+  /** 依赖关系与可拖动性相互独立。 */
   independent: boolean;
+  /** GeoGebra isMoveable，旧画板缺失时保持未知。 */
+  movable?: boolean;
 }
 
 /**
@@ -172,8 +174,7 @@ export interface RawState {
   commands: string[];
   /** getAllObjectNames 原样 */
   names: string[];
-  /** { name: { type, value, independent } } */
-  objects: Record<string, { type: string; value: string | null; independent: boolean }>;
+  objects: Record<string, Omit<ObjectSummary, 'name'>>;
   /** 滑块探测（numeric + independent） */
   sliders: Array<{ name: string; value: number }>;
   /** canvas.toDataURL 的 base64 段（不含 dataURL 前缀），失败为 null */

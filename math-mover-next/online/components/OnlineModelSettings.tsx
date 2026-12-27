@@ -59,7 +59,7 @@ export default function OnlineModelSettings({
           <div>
             <Dialog.Title className="text-base font-semibold">选择模型</Dialog.Title>
             <Dialog.Description className="mt-1 text-sm leading-6 text-[var(--mm-text-stone-600)]">
-              默认模型可直接使用；也可以填写自己的模型接口。
+              {defaultAvailable ? '可使用默认模型，也可以填写自己的模型接口。' : '请填写支持工具调用的模型接口。'}
             </Dialog.Description>
           </div>
           <Dialog.Close aria-label="关闭模型设置" className="rounded-lg p-1.5 text-[var(--mm-text-stone-500)] hover:bg-[var(--mm-bg-stone-100)]">
@@ -78,7 +78,7 @@ export default function OnlineModelSettings({
               使用默认
             </button>
           </div>
-          {!defaultAvailable && <p className="mt-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">服务端默认模型暂未配置。</p>}
+          {!defaultAvailable && <p className="mt-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">默认模型未配置或不兼容。</p>}
         </div>
 
         <form className="mt-4 space-y-4" onSubmit={save}>
@@ -126,7 +126,7 @@ export default function OnlineModelSettings({
 
           <div className="flex gap-2 rounded-lg bg-[var(--mm-bg-stone-50)] p-3 text-xs leading-5 text-[var(--mm-text-stone-600)]">
             <ShieldCheck aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-[var(--mm-text-emerald-700)]" />
-            <span>这些配置只保留在当前页面内存中，发送时用于本次云端生成；刷新或关闭页面后清除。</span>
+            <span>配置仅在本页和本轮云端请求的内存中使用。题目、对话和画板截图会发送给所选模型。图片需要接口支持内联传输。刷新或关闭页面将清除配置。</span>
           </div>
 
           {error && <p role="alert" className="text-xs leading-5 text-[var(--mm-text-amber-900)]">{error}</p>}

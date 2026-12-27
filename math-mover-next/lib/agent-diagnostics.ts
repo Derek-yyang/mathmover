@@ -31,7 +31,7 @@ export function agentFailure(input: {
     ...base, kind: 'quota', title: '模型服务额度已用尽',
     guidance: '请检查服务商的额度，或切换可用模型后重新发送。',
   };
-  if (input.stage === 'runtime' && /rate.?limit|too many requests|\b429\b/i.test(detail)) return {
+  if (input.stage === 'runtime' && /rate.?limit|too many requests|\b429\b|模型服务暂时限流/i.test(detail)) return {
     ...base, kind: 'rate_limit', title: '模型服务暂时限制了请求',
     guidance: '此次请求未能完成，请稍后重新发送。',
   };
@@ -39,6 +39,18 @@ export function agentFailure(input: {
     ...base, kind: 'unavailable', title: '所选 Agent 当前无法启动',
     guidance: '返回信息未区分未安装和启动失败。请在终端检查该 Agent，再重新检测或查看配置指引。不会自动切换。',
   };
+  if (input.runtimeId === 'byok' && input.stage === 'runtime') {
+    if (detail.includes('模型服务拒绝访问')) return {
+      ...base, kind: 'authentication', title: '模型服务拒绝访问',
+      guidance: '请在「模型 API」中核对密钥和模型权限，再测试连接。',
+    };
+    if (detail.includes('模型服务连接失败或超时')) return {
+      ...base, kind: 'communication', title: '与模型服务通信失败', guidance: detail,
+    };
+    if (/本轮未完成|本轮工具调用上限|尚未应用|画板应用未确认|没有返回有效回复/.test(detail)) return {
+      ...base, kind: 'incomplete', title: '本轮未完成', guidance: detail,
+    };
+  }
   if (input.stage === 'runtime' && /not logged in|authentication (?:failed|required)|invalid api[_ -]?key|unauthorized|未登录|认证失败|无效.{0,4}密钥/i.test(detail)) return {
     ...base, kind: 'authentication', title: 'Agent 返回了认证错误',
     guidance: '请在对应 Agent 中检查账号或凭据配置。此提示来自错误返回，不是独立的登录检测结果。',

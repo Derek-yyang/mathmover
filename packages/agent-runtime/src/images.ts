@@ -85,12 +85,10 @@ export function formatClaudeStreamJsonInput(prompt: string, images?: ImageInput[
 }
 
 /**
- * 把图片落到临时文件目录（codex `-i` / opencode `--file` 需要文件路径）。
+ * 为使用文件路径的 CLI 把图片写入临时目录。
  * 调用方负责在 spawn 结束后调 cleanup。
  *
- * `baseDir` 不设时落系统临时目录（三条既有 CLI 的行为）；设了则落进去——
- * 有的 CLI 有项目边界，工作区外的文件会被它自己的策略拒（见 defs.ts 的
- * `imageMaterializeInCwd`）。
+ * `baseDir` 不设时使用系统临时目录。
  */
 export function materializeImages(
   images: ImageInput[],

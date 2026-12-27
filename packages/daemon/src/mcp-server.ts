@@ -32,7 +32,7 @@ import {
   type BoardState,
   type DiffResult,
 } from '@mathmover/ggb-core';
-import type { GgbTools } from './tools.ts';
+import type { ToolsLike } from './tools-http.ts';
 
 /** MCP CallToolResult.content 的实用别名（text + image 两种块）。 */
 type ToolContent = Array<
@@ -50,7 +50,8 @@ function describeState(s: BoardState): string {
     lines.push('');
     lines.push('【对象】');
     for (const o of s.objects) {
-      const flag = o.independent ? '可拖动' : '由定义决定';
+      const flag = o.movable === undefined ? (o.independent ? '独立对象' : '依赖对象')
+        : o.movable ? '可直接拖动' : '不可直接拖动';
       lines.push(`- ${o.name}: ${o.type} = ${o.value ?? '(无值)'}  [${flag}]`);
     }
   }
@@ -118,7 +119,7 @@ function errContent(e: unknown) {
 }
 
 export function createMcpServer(
-  tools: GgbTools,
+  tools: ToolsLike,
   info: { name: string; version: string },
   opts: { rootDir?: string } = {},
 ): McpServer {
@@ -149,9 +150,7 @@ export function createMcpServer(
   server.registerTool('ggb_apply', {
     title: '应用构造工作稿到画布',
     description:
-      '把工作稿 `construction.ggb.txt`（在受管工作目录下，绝对路径见系统简报）下发到画布。' +
-      '**没有别的入口**——像改代码一样' +
-      '编辑该文件（用你的原生编辑能力），改完调本工具生效。' +
+      '把当前课件的工作稿 `construction.ggb.txt` 下发到画布。编辑工作稿后调用本工具生效。' +
       '返回新状态、体检结果、相对上一版的改动说明，以及**行级与语义自查**：' +
       '不可解析/未知命令的行、动点自洽（引用了未定义的名字、或滑块没驱动任何对象）。' +
       CONSTRUCTION_APPLY_GUIDANCE,
@@ -351,18 +350,14 @@ export function createMcpServer(
   //    宿主剥出来发 title 事件——不吃工具调用频次，某轮一次工具都没调也拿得到。
   // 于是「交卷」这个动作没有剩余职责了。
   //
-  // 2026-10-18 删除 read_construction / write_construction 与整个 byok 工具集：
-  // 它们只为「没有原生文件能力的 agent」存在，而那个自研 BYOK 循环已经被
-  // 自带分发的 OpenCode runtime 取代（内置位与三条 CLI 同构，自带 Read/Edit）。
-  // 工作稿的读写仍在 daemon 内部走 GgbTools（HTTP 面与 ggb_apply 都用它），
-  // 只是不再作为一种 MCP 工具暴露给 agent。
+  // 外部 CLI 自带文件工具。内置运行时只向自己的内存通道注册工作稿读写。
 
   return server;
 }
 
 /** 以 stdio 方式启动 MCP 服务（agent 通过 stdio 与之通信）。 */
 export async function serveStdio(
-  tools: GgbTools,
+  tools: ToolsLike,
   info: { name: string; version: string },
   opts: { rootDir?: string } = {},
 ): Promise<void> {

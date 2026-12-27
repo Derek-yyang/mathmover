@@ -18,8 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { closeTestApp } from './smoke-cleanup.mjs';
+import runtimeAssets from './runtime-assets.cjs';
 
 const exe = path.resolve(process.argv[2] || 'desktop/release/win-unpacked/MathMover.exe');
+runtimeAssets.verifyRuntimeAssets(path.resolve(path.dirname(exe), process.platform === 'darwin' ? '../Resources' : 'resources'));
 const tempData = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-desktop-'));
 // 冒烟不碰真实数据目录：LOCALAPPDATA/APPDATA 都指向临时目录，数据目录与 Electron
 // profile 一起隔离（主进程会把 profile 收进 <LOCALAPPDATA>\MathMover\electron）。
@@ -197,14 +199,14 @@ try {
     throw new Error('构造没有落到画布：' + JSON.stringify(drawn));
   }
 
-  // 随包 OpenCode 必须能被探测到（多轮对话的前提）；本机 claude/codex 没装也不影响
+  // 内置 Pi 随 Next 运行。没有安装 CLI 或尚未配置模型时也应能列出内置 Agent。
   const agent = await page.evaluate(async () => {
     const res = await fetch('/api/agent?fresh=1', { cache: 'no-store' });
     return { status: res.status, body: await res.json() };
   });
   const builtin = agent.body?.runtimes?.find((r) => r.id === 'byok');
   if (agent.status !== 200 || !builtin) throw new Error('运行时清单异常：' + JSON.stringify(agent));
-  if (!builtin.usable) throw new Error('内置 Agent 不可用（随包 opencode 没找到？）：' + JSON.stringify(builtin));
+  if (!builtin.usable || !builtin.version?.includes('Pi Agent Core')) throw new Error('内置 Pi Agent Core 不可用：' + JSON.stringify(builtin));
 
   const info = await page.evaluate(() => ({
     title: document.title,

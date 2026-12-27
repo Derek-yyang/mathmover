@@ -2,14 +2,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 
-/** Node、Next 的原生依赖和 OpenCode 必须与构建机同架构，不能只改 Electron 的 --arch。 */
-function opencodePackages(entries, platform, arch) {
-  const system = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'darwin' : platform;
-  const base = `opencode-${system}-${arch}`;
-  return entries.filter(name => name === base || name === `${base}-baseline`)
-    .sort((a, b) => Number(a.endsWith('-baseline')) - Number(b.endsWith('-baseline')));
-}
-
 function macPath({ nodeDir, shellPath = '', inheritedPath = '', home = os.homedir() }) {
   return [...new Set([
     nodeDir,
@@ -43,4 +35,4 @@ async function restoreMacPath(nodeDir, log) {
   process.env.PATH = macPath({ nodeDir, shellPath, inheritedPath: process.env.PATH });
 }
 
-module.exports = { opencodePackages, macPath, restoreMacPath };
+module.exports = { macPath, restoreMacPath };

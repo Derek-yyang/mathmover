@@ -16,7 +16,7 @@ const runtimes = [
   { id: 'claude-code', name: 'Claude Code', version: '2.1.300', usable: true, authStatus: 'ok', models },
   { id: 'codex', name: 'Codex', version: '0.162.1', usable: true, authStatus: 'missing', models },
   { id: 'dsh', name: 'DeepSeek Harness', version: '0.1.1-rc.1', usable: true, authStatus: 'unknown', models },
-  { id: 'byok', name: '内置 Agent（OpenCode）', version: null, usable: true },
+  { id: 'byok', name: '内置 Agent', version: 'Pi Agent Core', usable: true },
 ];
 let releaseTest, releaseDetection;
 await page.route('**/api/agent**', async route => {

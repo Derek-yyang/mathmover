@@ -65,7 +65,8 @@ export function toolStepLabel(name: string): string {
   const normalized = name.startsWith('mcp__') ? name.slice(name.lastIndexOf('__') + 2) : name;
   const labels: Record<string, string> = {
     ggb_get_state: '读取画板', ggb_apply: '更新构造并自检', ggb_reset: '清空画板',
-    get_expert_prompt: '读取建模规则',
+    get_expert_prompt: '读取建模规则', get_sop_cards: '读取绘图写法',
+    read: '读取工作稿', write: '写入工作稿', edit: '编辑工作稿',
     Read: '读取文件', Write: '写入文件', Edit: '编辑文件',
     Bash: '执行命令', Glob: '查找文件', Grep: '搜索内容',
     WebFetch: '读取网页', WebSearch: '搜索网页',

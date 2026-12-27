@@ -9,13 +9,13 @@ const TITLE_DIRECTIVE =
 
 /** Keep the stable brief first. Native continuations omit it and already own their history. */
 export function composeAgentPrompt(input: {
-  brief: string; firstTurn: boolean; transcript: string; draftPath: string; text: string;
+  brief: string; firstTurn: boolean; transcript: string; draftPath?: string; text: string;
 }) {
   const parts = [];
   if (input.brief) parts.push(input.brief);
   if (input.firstTurn) parts.push(TITLE_DIRECTIVE);
   if (input.transcript) parts.push(`## 此前的对话（供延续语境，不要复述）\n${input.transcript}`);
-  const pathLine = `工作稿路径：${input.draftPath}（写构造就写进这个绝对路径，别处写的 daemon 读不到）`;
+  const pathLine = input.draftPath ? `工作稿路径：${input.draftPath}（写构造就写进这个绝对路径，别处写的 daemon 读不到）` : '工作稿路径：construction.ggb.txt';
   const userTurn = input.text || '（只发了题目图片，没写文字——请直接看图理解题意并作图）';
   parts.push(`${pathLine}\n\n用户现在说：\n${userTurn}`);
   return parts.join('\n\n---\n\n');

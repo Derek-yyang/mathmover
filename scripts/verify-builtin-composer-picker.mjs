@@ -58,7 +58,7 @@ try {
       await p.route('**/api/agent?**', (r) => r.fulfill({ json: {
         ok: true, daemon: 'http://127.0.0.1:8788', canvasConnected: true, activeRuntime: 'byok',
         runtimes: [{
-          id: 'byok', name: '内置 Agent（OpenCode）', version: '自带 runtime · 无需安装',
+          id: 'byok', name: '内置 Agent', version: 'Pi Agent Core · 无需安装',
           usable: true, authStatus: 'ok', canAttachImages: true,
           models: {
             list: [
@@ -72,7 +72,7 @@ try {
       await p.route('**/api/agent', (r) => r.fulfill({ json: {
         ok: true, daemon: 'http://127.0.0.1:8788', canvasConnected: true, activeRuntime: 'byok',
         runtimes: [{
-          id: 'byok', name: '内置 Agent（OpenCode）', version: '自带 runtime · 无需安装',
+          id: 'byok', name: '内置 Agent', version: 'Pi Agent Core · 无需安装',
           usable: true, authStatus: 'ok', canAttachImages: true,
           models: {
             list: [

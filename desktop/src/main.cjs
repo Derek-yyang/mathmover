@@ -38,7 +38,6 @@ const BUILD_ROOT = app.isPackaged ? process.resourcesPath : path.join(__dirname,
 const NODE_BIN = path.join(BUILD_ROOT, 'node', IS_WIN ? 'node.exe' : 'node');
 const NEXT_DIR = path.join(BUILD_ROOT, 'next');
 const ASSET_ROOT = path.join(BUILD_ROOT, 'app');
-const OPENCODE_BIN = path.join(BUILD_ROOT, 'bin', IS_WIN ? 'opencode.exe' : 'opencode');
 const DAEMON_ENTRY = path.join(ASSET_ROOT, 'packages', 'daemon', 'src', 'cli.mjs');
 
 const DATA_DIR = process.env.MATHMOVER_DATA_DIR || path.join(
@@ -233,7 +232,6 @@ async function startServices() {
       MATHMOVER_WS_PORT: String(wsPort),
       MATHMOVER_WS_URL: `ws://127.0.0.1:${wsPort}`,
       MATHMOVER_DESKTOP: '1',
-      OPENCODE_BIN: fs.existsSync(OPENCODE_BIN) ? OPENCODE_BIN : undefined,
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });

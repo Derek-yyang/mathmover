@@ -34,13 +34,16 @@ export interface ToolsLike {
   ping(): boolean;
 }
 
-export function createHttpBackedTools(daemonUrl: string): ToolsLike {
+export function createHttpBackedTools(daemonUrl: string, scope?: {
+  windowId?: string; coursewareId?: string; signal?: AbortSignal;
+}): ToolsLike {
   // agent 侧的两个身份，都由 daemon 校验：
   //  - MATHMOVER_WINDOW_ID    → 哪块活画布（WebSocket 连接）
   //  - MATHMOVER_COURSEWARE_ID → 哪份工作稿（workspaces/<id>/）
   // 任一在场就把令牌带上，否则 daemon 对这两个头一律 403。
-  const windowId = process.env.MATHMOVER_WINDOW_ID;
-  const coursewareId = process.env.MATHMOVER_COURSEWARE_ID;
+  // Only external stdio inherits identity. Embedded requests share a process.
+  const windowId = scope ? scope.windowId : process.env.MATHMOVER_WINDOW_ID;
+  const coursewareId = scope ? scope.coursewareId : process.env.MATHMOVER_COURSEWARE_ID;
   const identity = windowId || coursewareId
     ? {
         'x-mathmover-token': libraryToken(),
@@ -51,6 +54,7 @@ export function createHttpBackedTools(daemonUrl: string): ToolsLike {
   const call = async (path: string, init?: RequestInit): Promise<any> => {
     const res = await fetch(`${daemonUrl}${path}`, {
       ...init,
+      signal: scope?.signal,
       headers: { 'content-type': 'application/json', ...identity, ...(init?.headers ?? {}) },
     });
     const body = await res.json().catch(() => ({}));
@@ -74,10 +78,11 @@ export function createHttpBackedTools(daemonUrl: string): ToolsLike {
       return call('/api/construction', { method: 'GET' });
     },
     async writeConstruction(commands) {
-      return call('/api/construction', {
+      const result = await call('/api/construction', {
         method: 'PUT',
         body: JSON.stringify({ commands }),
       });
+      return typeof result === 'string' ? result : result.file ?? '';
     },
     async reset() {
       await call('/api/reset', { method: 'POST' });

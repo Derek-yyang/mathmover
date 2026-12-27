@@ -196,7 +196,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
   const showGrid = graphics.showGrid;
 
   // ── Agent 对话 ──────────────────────────────────────────────
-  // 驱动**本机已装的 agent CLI**（Claude Code / Codex / dsh），不需要 API key。
+  // 内置 Pi Agent Core 和外部 CLI 共用本地流式接口。
   // agent 通过 daemon 经 WebSocket 读写本工作区的画布；切到其他课件后，
   // 此实例仍挂载并接收工具调用，直到本轮结果完成保存。
   //
@@ -209,7 +209,7 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
   const [finalSaveFailed, setFinalSaveFailed] = useState(false);
   const sessionIdRef = useRef<string | undefined>(undefined);
   // 当前这一轮的取消句柄。用户点「停止」→ abort fetch → 流被取消 →
-  // route 的 ReadableStream.cancel() 杀掉 agent 子进程（见 app/api/agent/route.ts）。
+  // route 的 ReadableStream.cancel() 会中止 Pi 或结束 CLI 子进程。
   const abortRef = useRef<AbortController | null>(null);
 
   // ── Agent 运行时选择（PATH 扫描 + 用户自选，持久化） ──────────
@@ -236,7 +236,8 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
 
   const restoreCourseware = useCallback(async (record: CoursewareRecord | null) => {
     if (!ggbApplet) return;
-    sessionIdRef.current = record && record.runtimeId === activeRuntimeId ? record.sessionId : undefined;
+    // Legacy built-in session IDs belong to the old CLI. Pi reads the saved chat below.
+    sessionIdRef.current = record && activeRuntimeId !== 'byok' && record.runtimeId === activeRuntimeId ? record.sessionId : undefined;
     setCurrentTitle(record?.title || '未命名课件');
     ledgerRef.current = record?.commands ?? [];
     setMessages(record?.messages ?? []);
@@ -402,12 +403,12 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
 
   // 发送消息并触发 Agent 生成流程（支持多轮对话微调）
   /**
-   * 发消息给本机 agent CLI，流式收它的回答。
+   * 发消息给本机工作台并流式接收回答。
    *
    * NDJSON keeps public narration/tool order in activity, and projects only
    * final or unclassified settled text into the answer. sessionId resumes CLI runs.
    */
-  // 停止当前这一轮：abort fetch → 流取消 → route 杀掉 agent 子进程。
+  // 停止当前这一轮：abort fetch → 流取消 → route 中止生成。
   // 本轮状态记为 stopped（不是 error），已产出的内容保留在气泡里。
   const stopRun = useCallback(() => {
     abortRef.current?.abort();
@@ -490,14 +491,14 @@ function DashboardWorkspace({ wsUrl, workspaceKey, initialId, active, firstDrawi
             text,
             windowId,
             coursewareId,
-            sessionId: sessionIdRef.current,
+            sessionId: activeRuntimeId === 'byok' ? undefined : sessionIdRef.current,
             restartFromHistory: editMessageId ? true : undefined,
             runtimeId: activeRuntimeId,
             // 不传「默认」——后端不传 --model，用 CLI 自己的配置
             model: selectedModel !== 'default' ? selectedModel : undefined,
             reasoningEffort: selectedEffort || undefined,
             images: imagePayloads.length ? imagePayloads : undefined,
-            // 本轮之前保留的对话；编辑时用于重建新会话，dsh 用它延续语境。
+            // 内置 Pi 与 dsh 使用保留的对话，原生会话仅编辑时用它重建上下文。
             // 带图轮次在转写里只留占位（转写注入是纯文本通道）。
             // 纯图消息内容为空，但有附件——不能被 content 滤掉。
             history: priorMessages

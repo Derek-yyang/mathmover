@@ -20,8 +20,6 @@ for (const [specifier, target] of [
   ['@/lib/server/same-origin', '../lib/server/same-origin.ts'],
   ['../../../../packages/agent-runtime/src/api-format.ts', '../../packages/agent-runtime/src/api-format.ts'],
 ]) source = source.replaceAll(`'${specifier}'`, JSON.stringify(new URL(target, import.meta.url).href));
-// Availability is a local executable lookup, not a CLI/authentication probe.
-source = source.replace("import { opencode, resolveRuntimeTarget } from '@mathmover/agent-runtime';", "const opencode = {}; const resolveRuntimeTarget = () => 'fixture-binary';");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022 } }).outputText;
 const { GET, POST } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const request = body => new Request('http://localhost/api/byok', { method: 'POST', body: JSON.stringify(body) });
@@ -38,6 +36,7 @@ test('API persists each format, masks credentials and rejects invalid requests w
       assert.equal(saved.status, 200);
       const { runtime, ...view } = await saved.json();
       assert.equal(runtime.authStatus, 'ok', 'first save immediately marks the configured built-in Agent ready');
+      assert.match(runtime.version, /Pi Agent Core/);
       assert(runtime.models.list.some(item => item.id === 'fixture'));
       assert(!JSON.stringify(runtime).includes('fixture-secret'));
       assert.equal(view.apiFormat, apiFormat);

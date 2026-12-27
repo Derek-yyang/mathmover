@@ -1,8 +1,15 @@
 import path from 'node:path';
-import fs from 'node:fs';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
+  webpack(config, { isServer }) {
+    if (isServer) {
+      // Pi's Node environment probe imports node:fs/os/path via a computed specifier.
+      // Leave import() native here instead of generating an empty webpack context.
+      config.module.rules.push({ test: /[\\/]pi-ai[\\/]dist[\\/]env-api-keys\.js$/, parser: { import: false } });
+    }
+    return config;
+  },
   // Next bundles ws with optional native accelerators stubbed as empty modules.
   // Keep the portable JavaScript frame implementation in serverless functions.
   env: {
@@ -18,12 +25,11 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingIncludes: {
     '/api/run': [
-      './runtime/**/*',
-      `../node_modules/opencode-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}/bin/*`,
+      './runtime/ggb_commands.json',
+      './runtime/skills/**/*',
       './node_modules/ws/**/*',
       '../node_modules/ws/**/*',
       '../../node_modules/ws/**/*',
-      ...JSON.parse(fs.readFileSync(path.join(__dirname, 'runtime-trace.json'), 'utf8')),
     ],
   },
   async redirects() { return [{ source: '/', destination: '/dashboard', permanent: false }]; },

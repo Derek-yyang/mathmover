@@ -52,8 +52,7 @@ test('简报逐字节稳定（prompt cache 要靠前缀命中）', () => {
 });
 
 test('简报不再提已删的兜底工具（write_construction 随自研 BYOK 循环一起删了）', () => {
-  // 内置位换成自带分发的 OpenCode 之后，所有运行时都自带文件能力 ⇒
-  // 简报里不该再出现那对只在 BYOK 面前注册过的工具名（提了 agent 会去找不存在的工具）。
+  // Pi 和 CLI 都不注册旧的 read_construction / write_construction 工具。
   const brief = buildSystemBrief(REPO_ROOT);
   assert.ok(!brief.includes('write_construction'), '工作稿读写工具已删，简报不得再提');
   assert.ok(!brief.includes('read_construction'), '工作稿读写工具已删，简报不得再提');

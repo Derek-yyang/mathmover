@@ -22,6 +22,15 @@ test('explicit CLI authentication and launch reports get actionable, qualified g
   assert.equal(missing.kind, 'unavailable');
   assert.match(missing.guidance, /未区分未安装和启动失败/);
 });
+test('public Pi errors point to model settings or the current board', () => {
+  const diagnose = message => agentFailure({ runtimeId: 'byok', stage: 'runtime', message });
+  assert.equal(diagnose('模型服务拒绝访问，请检查 API Key 和模型权限。').kind, 'authentication');
+  assert.equal(diagnose('模型服务暂时限流，请稍后重试。').kind, 'rate_limit');
+  assert.equal(diagnose('模型服务连接失败或超时，请检查接口地址和网络。').kind, 'communication');
+  assert.equal(diagnose('工作稿已修改但尚未应用，画板未收到最后的修改。').kind, 'incomplete');
+  assert.equal(diagnose('模型输出达到长度上限，本轮未完成。').kind, 'incomplete');
+  assert.equal(diagnose('端点异常').kind, 'unknown');
+});
 test('generic exits, timeouts and failures remain unknown rather than being guessed', () => {
   for (const message of ['退出码 1', 'model refused', '请求超时', '']) {
     assert.equal(agentFailure({ stage: 'runtime', message }).kind, 'unknown');

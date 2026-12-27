@@ -71,6 +71,10 @@ test('metadata excludes tool payloads and redacts credential-like names', () => 
 });
 
 test('elapsed text is local time only and tolerates backwards clocks', () => {
+  assert.equal(toolStepLabel('read'), '读取工作稿');
+  assert.equal(toolStepLabel('write'), '写入工作稿');
+  assert.equal(toolStepLabel('edit'), '编辑工作稿');
+  assert.equal(toolStepLabel('get_sop_cards'), '读取绘图写法');
   assert.equal(toolStepLabel('mcp__mathmover__get_expert_prompt'), '读取建模规则');
   // 收卷工具已于 2026-10-15 删除：校验并进了 ggb_apply，命名改走正文标记
   assert.equal(toolStepLabel('mcp__mathmover__submit_construction'), '调用工具');
@@ -85,4 +89,3 @@ test('native tool labels describe only the observed action', () => {
   assert.equal(toolStepLabel('Bash'), '执行命令');
   assert.equal(toolStepLabel('WebSearch'), '搜索网页');
 });
-

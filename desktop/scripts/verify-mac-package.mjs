@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import runtimeAssets from './runtime-assets.cjs';
 
 assert.equal(process.platform, 'darwin');
 assert.equal(process.arch, 'arm64');
@@ -21,19 +22,17 @@ function verifyLinks(dir) {
   }
 }
 verifyLinks(resources);
+runtimeAssets.verifyRuntimeAssets(resources);
 const binaries = [
   path.join(app, 'Contents/MacOS/MathMover'),
   path.join(resources, 'node/node'),
-  path.join(resources, 'bin/opencode'),
 ];
 for (const file of binaries) {
   fs.accessSync(file, fs.constants.X_OK);
   const type = execFileSync('/usr/bin/file', ['-b', file], { encoding: 'utf8' });
   assert.match(type, /arm64/, `错架构：${file}: ${type}`);
 }
-for (const executable of binaries.slice(1)) {
-  console.log(execFileSync(executable, ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim());
-}
+console.log(execFileSync(path.join(resources, 'node/node'), ['--version'], { encoding: 'utf8', timeout: 30_000 }).trim());
 execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });
 const plist = path.join(app, 'Contents/Info.plist');
 const icon = execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIconFile', plist], { encoding: 'utf8' }).trim();
@@ -49,4 +48,4 @@ const dmg = path.resolve(`desktop/release/MathMover-${version}-mac-arm64.dmg`);
 const zip = path.resolve(`desktop/release/MathMover-${version}-mac-arm64.zip`);
 assert(fs.statSync(zip).size > 0);
 execFileSync('/usr/bin/hdiutil', ['verify', dmg], { stdio: 'inherit' });
-console.log('PASS: .app 三个二进制均为 arm64、可执行且可启动；本地签名、Dock 图标、DMG 校验通过');
+console.log('PASS: .app 与 Node 均为 arm64 且可执行，本地签名、Dock 图标、DMG 校验通过');

@@ -1,8 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CanvasChannel, type Socket } from './channel';
-import { listenTools } from './tool-http';
 import { recentHistory, MAX_HISTORY_CHARS } from '../history';
-import type { ToolsLike } from '../../../packages/daemon/src/tools-http';
 
 const channels: CanvasChannel[] = [];
 it('keeps recent conversation within both wire limits, including JSON escapes', () => {
@@ -62,28 +60,14 @@ describe('online canvas transport', () => {
   it('bounds unresponsive canvas calls', async () => {
     await expect(channel().value.call('getState', undefined, 5)).rejects.toThrow('GGB_CALL_TIMEOUT');
   });
-});
-it('serves the existing MCP HTTP contract without exposing other runs or a courseware database', async () => {
-  let draft = ['A=(0,0)'];
-  const apply = vi.fn(async () => ({ applied: draft }));
-  const tools = { getState: vi.fn(async () => ({ names: ['A'] })), apply,
-    readConstruction: async () => draft, writeConstruction: async (commands: string[]) => { draft = commands; return 'construction.ggb.txt'; },
-    reset: async () => { draft = []; }, ping: () => true } as unknown as ToolsLike;
-  const { server, url } = await listenTools(tools);
-  try {
-    expect((await fetch(`${url}/api/state?png=0`).then(r => r.json())).names).toEqual(['A']);
-    expect(tools.getState).toHaveBeenCalledWith({ png: false });
-    await fetch(`${url}/api/construction`, { method: 'PUT', body: JSON.stringify({ commands: ['B=(1,1)'] }) });
-    expect(await fetch(`${url}/api/construction`).then(r => r.json())).toEqual(['B=(1,1)']);
-    await fetch(`${url}/api/apply`, { method: 'POST', body: JSON.stringify({ png: false, incremental: true }) });
-    expect(apply).toHaveBeenCalledWith(undefined, { png: false, incremental: true });
-    await fetch(`${url}/api/apply`, { method: 'POST', body: '{}' });
-    expect(apply).toHaveBeenLastCalledWith(undefined, { png: true, incremental: undefined });
-    await fetch(`${url}/api/apply`, { method: 'POST', body: JSON.stringify({ incremental: false }) });
-    expect(apply).toHaveBeenLastCalledWith(undefined, { png: true, incremental: false });
-    expect((await fetch(`${url}/api/state`, { headers: { Origin: 'https://evil.example' } })).status).toBe(403);
-    expect((await fetch(new URL('/api/state', url))).status).toBe(403);
-    expect((await fetch(`${url}/api/coursewares`)).status).toBe(404);
-    await fetch(`${url}/api/reset`, { method: 'POST' }); expect(draft).toEqual([]);
-  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  it('cancels outstanding calls but leaves the socket available for the final diagnostic', async () => {
+    const { value, sent } = channel();
+    const attempt = value.call('apply');
+    value.cancelPending();
+    await expect(attempt).rejects.toThrow('断开');
+    value.receive({ type: 'canvas-result', id: sent[0].id, payload: { state: { commands: ['stale'] } } });
+    expect(value.snapshot).toBeNull();
+    value.send({ type: 'finished' });
+    expect(sent.at(-1)).toEqual({ type: 'finished' });
+  });
 });

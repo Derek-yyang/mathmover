@@ -40,7 +40,7 @@ export default function OnlineWorkbench() {
 
 function Workbench() {
   const { runtimes } = useAgentRuntimeState();
-  const runtime = runtimes.find(value => value.id === 'opencode');
+  const runtime = runtimes.find(value => value.id === 'pi');
   const defaultModelLabel = runtime?.models?.list.find(model => model.id === 'default')?.label ?? '默认模型';
   const {
     pages, active, mounted, storageState, storageError,
@@ -121,15 +121,17 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
   const abortRef = useRef<AbortController | null>(null);
   const sending = useRef(false);
   const { runtimes } = useAgentRuntimeState();
-  const runtime = runtimes.find(value => value.id === 'opencode');
+  const runtime = runtimes.find(value => value.id === 'pi');
   const models: PickableModel[] = [
-    { id: 'default', label: `默认 · ${defaultModelLabel}` },
+    ...(runtime?.usable || !customModel ? [{ id: 'default', label: `默认 · ${defaultModelLabel}` }] : []),
     ...(customModel ? [{ id: 'custom', label: `自定义 · ${customModel.model}` }] : []),
   ];
   const selectedModel = modelMode === 'custom' && customModel ? 'custom' : 'default';
   const selectedModelReady = selectedModel === 'custom' ? Boolean(customModel) : Boolean(runtime?.usable);
-  const displayRuntimes = runtimes.map(value => value.id === 'opencode'
-    ? { ...value, usable: selectedModelReady, models: { ...value.models, list: models, source: 'live' as const } }
+  const displayRuntimes = runtimes.map(value => value.id === 'pi'
+    ? { ...value, usable: selectedModelReady, authStatus: selectedModelReady ? 'ok' as const : value.authStatus,
+      authMessage: selectedModelReady ? undefined : value.authMessage,
+      models: { ...value.models, list: models, source: 'live' as const } }
     : value);
   const selectModel = (id: string) => {
     if (id === 'custom') {
@@ -377,14 +379,16 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
         onToggleAxes={graphics.toggleAxes} onToggleGrid={graphics.toggleGrid} onResetView={session.resetView}
         onToggleFullscreen={() => setFullscreen(value => !value)} onExport={format => void exportFile(format)} />
       {error && <p role="alert" className="px-4 py-2 text-sm text-[var(--mm-text-amber-900)]">{error}</p>}
-      {!selectedModelReady && <p role="status" className="px-4 py-2 text-sm text-[var(--mm-text-stone-500)]">默认模型服务未配置，可在输入框下方使用自己的模型。</p>}
+      {runtime && !selectedModelReady && <p role="status" className="px-4 py-2 text-sm text-[var(--mm-text-stone-500)]">
+        默认模型未配置或不兼容。<button type="button" className="font-medium underline underline-offset-2" onClick={onOpenModelSettings}>使用自己的模型</button>
+      </p>}
       <div className="relative mx-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border border-[var(--mm-border-stone-300)]">
         <CanvasStage onAppletReady={session.handleAppletReady} active={active} />
       </div>
     </div>
     <ResizableChatRegion disabled={fullscreen}>
       <AgentChatPanel editorId={id} messages={messages} isLoading={busy} sendDisabled={!session.isReady || !boardReady || !selectedModelReady}
-        onSendMessage={send} onStopRun={() => abortRef.current?.abort()} runtimes={displayRuntimes} activeRuntimeId="opencode"
+        onSendMessage={send} onStopRun={() => abortRef.current?.abort()} runtimes={displayRuntimes} activeRuntimeId="pi"
         selectedModel={selectedModel} onSelectModel={selectModel} onConfigureModel={onOpenModelSettings}
         />
     </ResizableChatRegion>

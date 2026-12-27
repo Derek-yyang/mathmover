@@ -174,6 +174,9 @@ async function collectState(
     try { value = api.getValueString?.(name) ?? null; } catch {}
     try { independent = api.isIndependent?.(name) ?? false; } catch {}
     objects[name] = { type, value, independent };
+    if (type === 'point' && api.isMoveable) {
+      try { objects[name].movable = api.isMoveable(name); } catch { /* Older applets may not expose this. */ }
+    }
     if (type === 'numeric' && independent) {
       let v = Number.NaN;
       try { v = api.getValue?.(name) ?? Number.NaN; } catch {}

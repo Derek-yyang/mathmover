@@ -1,29 +1,16 @@
-/**
- * Agent 路由 —— 驱动**本机已装的 agent CLI**（Claude Code / Codex / dsh）。
- *
- * 不需要 API key：用户机器上已有成熟 agent，直接 spawn 它，
- * 像 OpenDesign 那样把我们的 ggb_* 工具经 MCP 喂给它。
- *
- *   浏览器 AgentChatPanel ──NDJSON over HTTP──▶ 本路由
- *                                                  │ spawn
- *                                                  ▼
- *                                     claude/codex/dsh 子进程
- *                                                  │ MCP stdio
- *                                                  ▼
- *                                     packages/daemon/src/mcp-stdio.ts
- *                                                  │ HTTP
- *                                                  ▼
- *                                     daemon ──WS──▶ 页面活画布
- *
- * 输出用 NDJSON 而不是 AI SDK 的 UI message stream：
- *   AgentChatPanel 本来就是受控组件，我们自己的事件模型更直接，
- *   也避免与 ai 包的版本耦合。
+/** Local workbench. The built-in Pi agent and external CLIs share an NDJSON
+ * response contract and the daemon's per-window and per-courseware identities.
+ * Pi uses the daemon's typed HTTP tools in process. External CLIs use MCP stdio.
  */
-
 import fs from 'node:fs';
 import path from 'node:path';
 import { libraryToken, dataDirectory } from '../../../../packages/daemon/src/data-directory.ts';
-import { RUNTIMES, runAgent, opencode, buildOpenCodeConfigContent, createOpenCodeStatusPlugin, effectiveReasoningLevels, reasoningDialect, OPENCODE_BYOK_API_KEY_ENV, resolveRuntimeTarget, resumesSession, buildTranscript, validateImages, resolveModel, resolveEffort, createTitleExtractor, type AgentEvent, type RuntimeDefinition, type TranscriptTurn } from '@mathmover/agent-runtime';
+import { createHttpBackedTools } from '../../../../packages/daemon/src/tools-http.ts';
+import {
+  RUNTIMES, runAgent, effectiveReasoningLevels, reasoningDialect, resolveRuntimeTarget,
+  resumesSession, buildTranscript, validateImages, resolveModel, resolveEffort, createTitleExtractor,
+  type AgentEvent, type TranscriptTurn,
+} from '@mathmover/agent-runtime';
 import { agentRequestHistory } from '@/lib/agent-request-history';
 import { loadByokConfig, isByokRunnable } from '@/lib/byok-store';
 import { fetchByokModels } from '@/lib/byok-probe';
@@ -33,14 +20,8 @@ import { agentTimeouts, composeAgentPrompt } from '@/lib/server/agent-prompt';
 import { isSameLocalOrigin } from '@/lib/server/same-origin';
 import { readFreshDetectionCache, writeDetectionCache, type DetectedRuntime } from '@/lib/server/detection-cache';
 import { constructionPath, ensureConstructionDraft, ensureMcpConfig, workspaceDir } from '@/lib/server/workspace';
-import { assertOpenCodeWorkspaceIsolated, createOpenCodeEnvironment, openCodePaths } from '@mathmover/agent-runtime';
-import { prepareOpenCodeSession } from '@/lib/server/opencode-session';
+import { PiAgentError, runPiAgent } from '@/lib/server/pi-agent';
 
-/**
- * 仓库根定位：Next dev 的 cwd 是 math-mover-next，而 MCP 配置与
- * packages/daemon/src/mcp-stdio.ts 都在仓库根。向上找标记文件锚定，
- * 无论从哪个目录起 dev 都能解析；MATHMOVER_ROOT 可显式覆盖。
- */
 function findRepoRoot(): string {
   const override = process.env.MATHMOVER_ROOT;
   if (override && fs.existsSync(path.join(override, 'packages', 'daemon'))) return override;
@@ -56,190 +37,136 @@ function findRepoRoot(): string {
 
 const REPO_ROOT = findRepoRoot();
 const DAEMON_URL = process.env.MATHMOVER_DAEMON_URL ?? 'http://127.0.0.1:8788';
+const streamHeaders = {
+  'content-type': 'application/x-ndjson; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-accel-buffering': 'no',
+};
 
-/**
- * 解析要用哪个 agent。
- *
- * **刻意不做自动降级**（对齐 OpenDesign 的语义）：
- * 用户选了哪个就用哪个；那个不可用就**如实失败**，让用户自己换。
- * 静默降级到别的 agent 会做出用户没预期的模型/风格，且掩盖真实的安装/鉴权问题。
- *
- * 未指定 id 时取注册顺序第一个**当前可解析**的（仅用于首次进入的默认值）。
- */
-function findRuntime(id?: string): { def: RuntimeDefinition; target: NonNullable<ReturnType<typeof resolveRuntimeTarget>> } | null {
+// Explicit choices must never silently fall back to another agent.
+function findRuntime(id?: string) {
   const wanted = id?.trim();
-
-  if (wanted) {
-    const def = RUNTIMES.find((r) => r.id === wanted);
-    if (!def) return null;                       // 不认识的 id：失败，不猜
-    const target = resolveRuntimeTarget(def);    // 主可执行名 + fallbackBins 分叉兼容
-    return target ? { def, target } : null;      // 选了但起不来：失败，不降级
-  }
-
-  for (const def of RUNTIMES) {
-    const target = resolveRuntimeTarget(def);
-    if (target) return { def, target };
-  }
-  return null;
+  return RUNTIMES.find(def => (!wanted || def.id === wanted) && resolveRuntimeTarget(def));
 }
 
-/** 把事件写成一行 NDJSON。 */
 function line(e: AgentEvent): string {
   return JSON.stringify(e) + '\n';
+}
+
+function failure(message: string, status = 400) {
+  return new Response(line({ kind: 'error', message }), { status, headers: streamHeaders });
+}
+
+function runBuiltin(req: Request, windowId: string | undefined, coursewareId: string | undefined,
+  input: Omit<Parameters<typeof runPiAgent>[0], 'root' | 'tools' | 'signal' | 'onEvent'>) {
+  if (req.signal.aborted) return new Response(null, { status: 499 });
+  const cancel = new AbortController();
+  const signal = AbortSignal.any([req.signal, cancel.signal]);
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const onEvent = (event: AgentEvent) => {
+        if (!signal.aborted) controller.enqueue(encoder.encode(line(event)));
+      };
+      try {
+        await runPiAgent({
+          ...input, root: REPO_ROOT, signal, onEvent,
+          tools: createHttpBackedTools(DAEMON_URL, { windowId, coursewareId, signal }),
+        });
+      } catch (error) {
+        // Only the shared adapter's classified public errors are safe to stream.
+        onEvent(error instanceof PiAgentError
+          ? { kind: 'error', message: error.message, code: error.code }
+          : { kind: 'error', message: '内置 Agent 未能完成本轮，请检查模型服务和画板连接。' });
+      } finally {
+        if (!cancel.signal.aborted) controller.close();
+      }
+    },
+    cancel() { cancel.abort(); },
+  });
+  return new Response(stream, { headers: streamHeaders });
 }
 
 export async function POST(req: Request): Promise<Response> {
   const origin = req.headers.get('origin');
   if (!isSameLocalOrigin(req.url, origin)) return Response.json({ error: '只接受工作台同源请求' }, { status: 403 });
-  const body = (await req.json().catch(() => ({}))) as {
+  const body = await req.json().catch(() => null) as {
     text?: string;
     sessionId?: string;
-    /** An edited turn starts a fresh native session using only the retained conversation. */
     restartFromHistory?: boolean;
     runtimeId?: string;
-    /** 本次要用的模型 id。不传 = 用 CLI 自己的配置。UI 的模型选择器填这里。 */
     model?: string;
-    /** 推理档位（该模型 reasoningOptions 之一）。只对支持的运行时生效。 */
     reasoningEffort?: string;
     windowId?: string;
-    /**
-     * 本轮的课件 id。agent 的工作稿目录按它落（`workspaces/<课件id>/`）——
-     * 草稿是「当前画布的可编辑形态」，归课件所有，不跟窗口走。缺省落 `_default`。
-     */
     coursewareId?: string;
-    /** 此前轮次（不含本轮）；用于无会话运行时或编辑后的新会话。 */
     history?: TranscriptTurn[];
-    /** 题目图片（发题拿动图的感知侧） */
     images?: unknown;
-  };
-  if (body.windowId) {
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(body.windowId)) return Response.json({ error: '窗口 ID 无效' }, { status: 400 });
-    try {
-      const health = await fetch(`${DAEMON_URL}/api/health`, { headers: { 'x-mathmover-window': body.windowId, 'x-mathmover-token': libraryToken() }, signal: AbortSignal.timeout(5000) });
-      if (!health.ok || !(await health.json()).canvasConnected) throw new Error('window unavailable');
-    } catch { return new Response(line({ kind: 'error', message: '当前窗口的画板尚未连接，请稍后重试；没有启动 Agent。' }), { status: 503, headers: { 'content-type': 'application/x-ndjson' } }); }
+  } | null;
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || [body.text, body.runtimeId, body.sessionId].some(v => v !== undefined && typeof v !== 'string')) {
+    return failure('请求格式无效');
   }
-  // 课件 id 决定 agent 的工作稿目录，形态必须干净（它要当目录名）。
-  if (body.coursewareId && !/^[a-zA-Z0-9_-]{1,100}$/.test(body.coursewareId)) {
-    return Response.json({ error: '课件 ID 无效' }, { status: 400 });
+  const invalidId = (v: unknown) => v !== undefined && (typeof v !== 'string' || (v !== '' && !/^[a-zA-Z0-9_-]{1,100}$/.test(v)));
+  if (invalidId(body.windowId)) return failure('窗口 ID 无效');
+  if (invalidId(body.coursewareId)) return failure('课件 ID 无效');
+  if (body.windowId) {
+    try {
+      const health = await fetch(`${DAEMON_URL}/api/health`, {
+        headers: { 'x-mathmover-window': body.windowId, 'x-mathmover-token': libraryToken() },
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(5000)]),
+      });
+      if (!health.ok || !(await health.json()).canvasConnected) throw new Error('window unavailable');
+    } catch {
+      if (req.signal.aborted) return new Response(null, { status: 499 });
+      return failure('当前窗口的画板尚未连接，请稍后重试；没有启动 Agent。', 503);
+    }
   }
 
   const prompt = (body.text ?? '').trim();
-  // 纯图发题是自然动作：只附图片、不打字也放行（图片校验在后，细节错在这里之后拦）。
-  const hasImages = Array.isArray(body.images) && body.images.length > 0;
-  if (!prompt && !hasImages) {
-    return new Response(line({ kind: 'error', message: '内容为空' }), {
-      status: 400,
-      headers: { 'content-type': 'application/x-ndjson' },
+  const checked = validateImages(body.images);
+  if (checked.error) return failure(`图片不合规：${checked.error}`);
+  if (!prompt && !checked.images.length) return failure('内容为空');
+  const coursewareKey = body.coursewareId?.trim() || undefined;
+  const effort = typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()
+    ? body.reasoningEffort.trim().slice(0, 32) : undefined;
+
+  if (body.runtimeId === 'byok') {
+    const config = loadByokConfig(dataDirectory());
+    if (!isByokRunnable(config)) return failure('内置 Agent 尚未配置：请在设置里填写 API 端点与模型。');
+    const selected = typeof body.model === 'string' ? body.model.trim() : '';
+    const model = selected && selected !== 'default' ? selected : config.model;
+    const { apiFormat, apiKey, baseUrl, reasoningLevels } = config;
+    const allowed = reasoningDialect(apiFormat) ? effectiveReasoningLevels(reasoningLevels) : [];
+    // Older courseware may still carry a native session ID. The retained chat is
+    // authoritative for Pi even in that case, including the prefix before an edit.
+    return runBuiltin(req, body.windowId, coursewareKey, {
+      provider: { apiFormat, apiKey, baseUrl, model }, text: prompt,
+      reasoningEffort: effort && allowed.includes(effort) ? effort : undefined,
+      history: agentRequestHistory(body, true), images: checked.images,
     });
   }
 
-  // 内置 Agent（OpenCode）：与我们自带的 runtime 跑，**不需要本机 agent CLI**。
-  // 与三条 CLI 的唯一区别是「定义从哪来」——端点/密钥/模型来自**应用数据目录的
-  // 配置仓**（key 由本机应用保管、完整值永不回传界面），请求体不再携带。
-  const isBuiltin = body.runtimeId === 'byok';
-  const builtinCfg = isBuiltin ? loadByokConfig(dataDirectory()) : null;
-  if (isBuiltin && !isByokRunnable(builtinCfg)) {
-    return new Response(
-      line({ kind: 'error', message: '内置 Agent 尚未配置：请在设置里填写 API 端点与模型。' }),
-      { status: 400, headers: { 'content-type': 'application/x-ndjson' } },
-    );
-  }
-
-  const picked = isBuiltin ? null : findRuntime(body.runtimeId);
-  if (!picked && !isBuiltin) {
+  const def = findRuntime(body.runtimeId);
+  if (!def) {
     const wanted = body.runtimeId?.trim();
-    const message = wanted
-      ? `你选的 agent（${wanted}）当前不可用：要么没安装，要么起不来。` +
-        `请在面板里换一个已安装的，或先安装该 CLI。（不会自动降级到别的 agent）`
-      : '本机没有可用的 agent CLI。请安装 Claude Code / Codex / dsh 其一，或在设置里配置内置 Agent。';
-    return new Response(
-      line({ kind: 'error', message }),
-      { status: 503, headers: { 'content-type': 'application/x-ndjson' } },
-    );
+    return failure(wanted
+      ? `你选的 agent（${wanted}）当前不可用：要么没安装，要么起不来。请在面板里换一个已安装的，或先安装该 CLI。（不会自动降级到别的 agent）`
+      : '本机没有可用的 agent CLI。请安装 Claude Code / Codex / dsh 其一，或在设置里配置内置 Agent。', 503);
   }
-  // 内置位用我们自带的定义（与本机 CLI 走**同一条** spawn 通路）。
-  // 走到这里必有其一：picked 命中，或就是内置位。
-  const def: RuntimeDefinition = picked ? picked.def : opencode;
-  const target = picked?.target;
-
-  // 模型：三条 CLI 只查 GET 健康检查已发现的 liveModels 缓存（不再 spawn CLI）；
-  // 内置位的模型在设置表单里，不走清单校验（provider 前缀由定义自己加）。
   let model: string | undefined;
-  let effort = typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()
-    ? body.reasoningEffort.trim().slice(0, 32) : undefined;
-  if (picked) {
-    if (typeof body.model === 'string' && body.model.trim()) {
-      const resolved = resolveModel(def.id, body.model);
-      if (!resolved.ok) {
-        return new Response(
-          line({ kind: 'error', message: resolved.reason }),
-          { status: 400, headers: { 'content-type': 'application/x-ndjson' } },
-        );
-      }
-      model = resolved.model;
-    }
-    if (effort) {
-      const checked = resolveEffort(def.id, model ?? 'default', effort);
-      if (!checked.ok) {
-        return new Response(
-          line({ kind: 'error', message: checked.reason }),
-          { status: 400, headers: { 'content-type': 'application/x-ndjson' } },
-        );
-      }
-    }
-  } else if (builtinCfg) {
-    // 合成器里选的模型优先（那份清单就是同一个端点的真清单，见 GET）；
-    // 没选、或选了哨兵「默认」，就用设置里配的那个。
-    const pickedModel = typeof body.model === 'string' ? body.model.trim() : '';
-    model = pickedModel && pickedModel !== 'default' ? pickedModel : builtinCfg.model;
-    // 档位：只认**设置里手填过的那份清单**里的值（不自造档位），且**该格式得有档位方言**
-    // ——Anthropic/Gemini 下这个字段会被 provider 丢掉，传了也是骗人（见 REASONING_DIALECTS）。
-    const levels = reasoningDialect(builtinCfg.apiFormat)
-      ? effectiveReasoningLevels(builtinCfg.reasoningLevels)
-      : [];
-    effort = levels.includes(effort ?? '') ? effort : undefined;
+  if (typeof body.model === 'string' && body.model.trim()) {
+    const resolved = resolveModel(def.id, body.model);
+    if (!resolved.ok) return failure(resolved.reason);
+    model = resolved.model;
   }
-
-  // 题目图片：这里只校验载荷。递送通道分流、prompt 说明、argv 预算守卫都归
-  // agent-runtime 的 runAgent（见 src/run.ts）——本层是 HTTP，只把事件转成 NDJSON 流。
-  const checked = validateImages(body.images);
-  if (checked.error) {
-    return new Response(
-      line({ kind: 'error', message: `图片不合规：${checked.error}` }),
-      { status: 400, headers: { 'content-type': 'application/x-ndjson' } },
-    );
+  if (effort) {
+    const resolved = resolveEffort(def.id, model ?? 'default', effort);
+    if (!resolved.ok) return failure(resolved.reason);
   }
-  // 图片能不能送达由 runAgent 按 def 的 imageDelivery 分流（没有通道时它会在
-  // prompt 里如实说明「未送达」）——本层不再替它判死，内置位与三条 CLI 同规则。
-
-
-  const coursewareKey = body.coursewareId?.trim() || undefined;
   const sandbox = workspaceDir(coursewareKey);
   ensureConstructionDraft(coursewareKey);
-  let builtinEnvironment: NodeJS.ProcessEnv | undefined;
-  let resumeSessionId = body.sessionId || undefined;
-  if (isBuiltin) {
-    try {
-      assertOpenCodeWorkspaceIsolated(sandbox);
-      builtinEnvironment = createOpenCodeEnvironment(dataDirectory());
-      resumeSessionId = await prepareOpenCodeSession({
-        sessionId: resumeSessionId, dataDirectory: dataDirectory(), directory: sandbox, env: builtinEnvironment,
-      });
-    } catch (error) {
-      return new Response(line({ kind: 'error', message: error instanceof Error ? error.message : '内置 Agent 会话恢复失败。' }),
-        { status: 503, headers: { 'content-type': 'application/x-ndjson' } });
-    }
-    if (req.signal.aborted) return new Response(null, { status: 499 });
-  }
-
-  // Only fresh edited native sessions need a retained transcript. Resumed sessions
-  // already own their history and must not receive duplicate context.
-  // resumesSession() 闸双重上下文（OpenDesign agy -c 教训）：即使某个 def 误把
-  // recomposesHistory 和原生会话同时打开，也绝不注入转写。
-  const historyRequest = isBuiltin && body.sessionId && !resumeSessionId
-    ? { ...body, sessionId: undefined, restartFromHistory: true } : body;
-  const priorTurns = agentRequestHistory(historyRequest, def.recomposesHistory === true && !resumesSession(def));
+  const resumeSessionId = body.sessionId || undefined;
+  const priorTurns = agentRequestHistory(body, def.recomposesHistory === true && !resumesSession(def));
   const transcript = priorTurns.length ? buildTranscript(priorTurns) : '';
   const composedPrompt = composeAgentPrompt({
     brief: resumeSessionId ? '' : buildSystemBrief(REPO_ROOT),
@@ -247,119 +174,48 @@ export async function POST(req: Request): Promise<Response> {
     transcript, draftPath: constructionPath(coursewareKey), text: prompt,
   });
 
-  // 流建立前到的事件先排队（runAgent 启动时就会吐「# 启动 …」）
+  // CLI startup may produce events before the response stream exists.
   const queued: AgentEvent[] = [];
   let sink: (e: AgentEvent) => void = (e) => queued.push(e);
-
-  // Inline config merges with other sources: the child environment also isolates
-  // home/config/data/cache and disables external discovery. Credentials remain env-only.
-  const statusPlugin = isBuiltin ? createOpenCodeStatusPlugin(openCodePaths(dataDirectory()).temp) : undefined;
-  let handle: ReturnType<typeof runAgent>;
-  try {
-    const opencodeConfig = isBuiltin && builtinCfg
-      ? buildOpenCodeConfigContent({
-          statusPluginUrl: statusPlugin?.url,
-          // ⚠ 声明的必须是**这一轮真正要跑的那个模型**（合成器里可能换过），
-          // 不是设置里存的那个——声明错了 opencode 会找不到模型。
-          // 档位同理：variants 要挂在同一个模型条目上。
-          provider: {
-            baseUrl: builtinCfg.baseUrl,
-            model: model ?? builtinCfg.model,
-            apiKey: builtinCfg.apiKey,
-            apiFormat: builtinCfg.apiFormat,
-            reasoningLevels: reasoningDialect(builtinCfg.apiFormat)
-              ? effectiveReasoningLevels(builtinCfg.reasoningLevels)
-              : [],
-          },
-          // 与 ensureMcpConfig 同一份实体：同一个 node、同一个 mcp-stdio 入口、同一个 daemon 地址。
-          mcp: {
-            command: process.execPath,
-            args: [path.join(REPO_ROOT, 'packages', 'daemon', 'src', 'mcp-stdio.ts')],
-            env: { MATHMOVER_DAEMON_URL: DAEMON_URL },
-          },
-        })
-      : null;
-    handle = runAgent({
-      def,
-      prompt: composedPrompt,
-      // 沙箱 = 数据目录下的工作区：claude 的 --restricted 把写入框在 cwd 里、
-      // opencode 的 --dir 同此（且它不认进程 cwd，必须显式给），工作稿必须在里面，
-      // 而用户数据要归数据目录、软件要归软件（别把工作稿塞进仓库目录换解 bug）。
-      mcpConfigPath: ensureMcpConfig(REPO_ROOT, DAEMON_URL),
-      cwd: sandbox,
-      // 不要传 sessionId —— 那是"新建指定 id"语义，与续接冲突
-      resumeSessionId,
-      images: checked.images,
-      model,
-      reasoningEffort: effort,
-      env: {
-        ...builtinEnvironment,
-        MATHMOVER_WINDOW_ID: body.windowId ?? '',
-        MATHMOVER_COURSEWARE_ID: coursewareKey ?? '',
-        ...(opencodeConfig ? { OPENCODE_CONFIG_CONTENT: opencodeConfig } : {}),
-        ...(opencodeConfig && builtinCfg?.apiKey.trim()
-          ? { [OPENCODE_BYOK_API_KEY_ENV]: builtinCfg.apiKey.trim() }
-          : {}),
-      },
-      // 长任务保护：**静默**超时与**首输出**硬顶（语义见 run.ts / defs.ts）。
-      // per-agent 推荐值在定义上，环境变量仍优先（运维要压测时不用改代码）。
-      ...agentTimeouts(def),
-      onEvent: (e) => sink(e),
-    });
-  } catch (error) {
-    statusPlugin?.cleanup();
-    throw error;
-  }
-  void handle.done.then(() => statusPlugin?.cleanup(), () => statusPlugin?.cleanup());
-
-  // 拒启（如 prompt 超 argv 预算）：明着 400，不要拿 200 + 流内错误糊弄
+  const handle = runAgent({
+    def, prompt: composedPrompt, cwd: sandbox,
+    mcpConfigPath: ensureMcpConfig(REPO_ROOT, DAEMON_URL),
+    resumeSessionId, images: checked.images, model, reasoningEffort: effort,
+    env: {
+      MATHMOVER_WINDOW_ID: body.windowId ?? '',
+      MATHMOVER_COURSEWARE_ID: coursewareKey ?? '',
+    },
+    ...agentTimeouts(def),
+    onEvent: e => sink(e),
+  });
   if (!handle.proc) {
-    const first = queued.find((e) => e.kind === 'error');
-    return new Response(
-      line({ kind: 'error', message: first?.kind === 'error' ? first.message : `启动 ${def.displayName} 被拒绝` }),
-      { status: 400, headers: { 'content-type': 'application/x-ndjson' } },
-    );
+    const first = queued.find(e => e.kind === 'error');
+    return failure(first?.kind === 'error' ? first.message : `启动 ${def.displayName} 被拒绝`);
   }
-  void target; // 仅用于 findRuntime 的可用性预检，真正 spawn 由 runAgent 负责
 
   const encoder = new TextEncoder();
-  // 标题标记在这里剥掉——CLI 与 BYOK 都从这儿出流，一处管两家。
-  // **剥离恒开**（标记是协议噪音，任何情况下都不许进正文），采用只认本轮第一个。
   const titleExtractor = createTitleExtractor();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const write = (e: AgentEvent) => {
-        try {
-          controller.enqueue(encoder.encode(line(e)));
-        } catch {
-          /* 流已关闭 */
-        }
+        try { controller.enqueue(encoder.encode(line(e))); } catch { /* Already closed. */ }
       };
-      // 队列里的事件也要过提取器（流建立前 runAgent 就会吐事件）
       const send = (e: AgentEvent) => {
         for (const out of titleExtractor.push(e)) write(out);
       };
       for (const e of queued.splice(0)) send(e);
       sink = send;
       const finish = () => {
-        // 流尾可能残留半截开标签前缀（正文结尾就写了个 `<`）——吐出来，别丢字
         for (const out of titleExtractor.flush()) write(out);
-        try { controller.close(); } catch { /* 已关闭 */ }
+        try { controller.close(); } catch { /* Already closed. */ }
       };
       handle.done.then(finish, finish);
     },
     cancel() {
-      try { handle.cancel(); } catch { /* 已退出 */ }
+      try { handle.cancel(); } catch { /* Already exited. */ }
     },
   });
-
-  return new Response(stream, {
-    headers: {
-      'content-type': 'application/x-ndjson; charset=utf-8',
-      'cache-control': 'no-store',
-      'x-accel-buffering': 'no',
-    },
-  });
+  return new Response(stream, { headers: streamHeaders });
 }
 
 /** 健康检查：有哪些 agent 可用 + 画布是否连着。 */
@@ -380,7 +236,6 @@ export async function GET(req: Request): Promise<Response> {
       ? fetchByokModels(byokRaw!, fetch, { allPages: false }).catch(() => null)
       : Promise.resolve(null);
     const runs = await detectRuntimes();
-    // 显式宽类型：BYOK 合成条目不在 def 的字面量 id 联合里
     const detected: DetectedRuntime[] = await Promise.all(runs.map(async (d) => {
       let models: { list: Array<{ id: string; label: string }>; source: string } | undefined;
       if (d.usable) {
@@ -406,7 +261,7 @@ export async function GET(req: Request): Promise<Response> {
     const models = sameByokConnection(byokRaw, currentByok) && listed?.ok && listed.models?.length
       ? { list: listed.models, source: 'live' }
       : undefined;
-    detected.push(buildByokRuntime(currentByok, Boolean(resolveRuntimeTarget(opencode)), models));
+    detected.push(buildByokRuntime(currentByok, models));
     writeDetectionCache(detected);
     runtimes = detected;
   }

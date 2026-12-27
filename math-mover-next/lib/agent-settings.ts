@@ -29,9 +29,9 @@ const guides: Record<string, AgentGuide> = {
   },
   byok: {
     docsUrl: 'https://platform.openai.com/docs/api-reference/chat',
-    installUrl: 'https://github.com/sst/opencode',
-    configure: '任何 OpenAI 兼容端点均可（含本地代理）。端点与模型在此配置，密钥由本机 MathMover 保管；运行时随应用自带，无需另行安装。',
-    subtitle: '自带 OpenCode runtime · 无需安装',
+    installUrl: 'https://www.npmjs.com/package/@earendil-works/pi-agent-core',
+    configure: '在模型 API 设置中选择接口格式，填写端点与模型。密钥由本机 MathMover 保管。',
+    subtitle: '内置 Pi Agent Core · 无需安装',
   },
 };
 

@@ -63,9 +63,12 @@ export class CanvasChannel {
     this.pending.delete(message.id); clearTimeout(entry.timer);
     if (message.error) entry.reject(new Error(message.error)); else entry.resolve(message.payload);
   }
-  dispose() {
-    this.live = false;
+  cancelPending() {
     for (const entry of this.pending.values()) { clearTimeout(entry.timer); entry.reject(new Error('画板连接已断开。')); }
     this.pending.clear();
+  }
+  dispose() {
+    this.live = false;
+    this.cancelPending();
   }
 }

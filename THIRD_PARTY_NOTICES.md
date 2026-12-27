@@ -28,7 +28,7 @@ third-party assets.
 - Node.js: MIT
 - Next.js: MIT
 - React: MIT
-- OpenCode: see the license distributed with the bundled OpenCode binary
+- Pi Agent Core, Pi AI, Pi Schema and Pi Telemetry (`@earendil-works`): MIT, https://github.com/earendil-works/pi
 - Model Context Protocol SDK: MIT
 - `ws`: MIT
 - Tailwind CSS: MIT
@@ -42,6 +42,29 @@ third-party assets.
 
 Claude Code, Codex, and dsh are not bundled by MathMover. Users install and use
 those tools under their respective licenses and account terms.
+
+## Pi and the TypeBox code included in Pi Schema
+
+Pi Agent Core and Pi AI © Mario Zechner. Pi Schema and Pi Telemetry © their respective contributors.
+TypeBox Copyright (c) 2017-2026 Haydn Paterson.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ## Updating this file
 

@@ -1,7 +1,7 @@
 import { upgradeWebSocketCompat } from '../../../server/vercel-websocket';
 import { CanvasChannel, type Socket } from '../../../server/channel';
-import { runOnline, probeOnlineRuntime, validateRun, type RunInput } from '../../../server/run';
-import { IncompleteRunError } from '../../../server/run-outcome';
+import { runOnline, probeOnlineRuntime, type RunInput } from '../../../server/run';
+import { PiAgentError } from '@/lib/server/pi-agent';
 import { publicConfig } from '../../../server/config';
 import { clientIpFromHeaders, consumeFreeRun, freeRunQuotaMessage } from '../../../server/quota';
 import { redactAgentError } from '@/lib/agent-diagnostics';
@@ -33,21 +33,18 @@ export async function GET(req: Request) {
       if (started) { ws.close(1008, 'one run per connection'); return; }
       started = true; clearTimeout(idle);
       // 默认模型的免费体验受按 IP 与全站配额限制；自带模型（provider）不占免费次数。
-      const startRun = async () => {
-        validateRun(message);
-        if (message.provider === undefined) {
-          const quota = await consumeFreeRun({ ip: clientIp });
-          if (!quota.allowed) throw new Error(freeRunQuotaMessage(quota));
-        }
-        await runOnline(channel, message, controller.signal);
+      const authorizeDefault = async () => {
+        const quota = await consumeFreeRun({ ip: clientIp });
+        if (!quota.allowed) throw new Error(freeRunQuotaMessage(quota));
       };
       const task = message.type === 'probe'
         ? Promise.all([channel.call('ping'), probeOnlineRuntime()]).then(([result, runtime]) => channel.send({ type: 'probe-result', ok: result === true, ...runtime }))
-        : message.type === 'start' ? startRun()
+        : message.type === 'start' ? runOnline(channel, message, controller.signal, authorizeDefault)
           : Promise.reject(new Error('未知请求。'));
       void task.catch(error => {
         if (!controller.signal.aborted) channel.send({ type: 'event', event: { kind: 'error',
-          incomplete: error instanceof IncompleteRunError,
+          incomplete: error instanceof PiAgentError && !error.code,
+          code: error instanceof PiAgentError ? error.code : undefined,
           message: redactAgentError(error instanceof Error ? error.message : '生成服务异常。') } });
       }).finally(() => { channel.send({ type: 'finished' }); ws.close(1000, 'finished'); });
     });

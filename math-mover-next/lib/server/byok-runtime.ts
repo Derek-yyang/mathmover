@@ -1,11 +1,11 @@
-import { effectiveReasoningLevels, reasoningDialect } from '../../../packages/agent-runtime/src/opencode-config.ts';
+import { effectiveReasoningLevels, reasoningDialect } from '../../../packages/agent-runtime/src/reasoning.ts';
 import { isByokRunnable, maskByokConfig, type ByokConfig } from '../byok-store.ts';
 import type { DetectedRuntime } from './detection-cache.ts';
 
 /** Model discovery belongs to explicit detection; saving configuration only rebuilds metadata. */
-export function buildByokRuntime(config: ByokConfig | null, binaryAvailable: boolean, discovered?: DetectedRuntime['models']): DetectedRuntime {
+export function buildByokRuntime(config: ByokConfig | null, discovered?: DetectedRuntime['models']): DetectedRuntime {
   const view = maskByokConfig(config);
-  const ready = binaryAvailable && isByokRunnable(config);
+  const ready = isByokRunnable(config);
   const options = (reasoningDialect(config?.apiFormat) ? effectiveReasoningLevels(config?.reasoningLevels ?? '') : [])
     .map(id => ({ id, label: id }));
   // Strip old reasoning options, including when the new format has no effort dialect.
@@ -20,14 +20,12 @@ export function buildByokRuntime(config: ByokConfig | null, binaryAvailable: boo
   }
   return {
     id: 'byok', name: '内置Agent',
-    version: binaryAvailable ? '自带 runtime · 无需安装' : '自带 runtime 缺失',
-    usable: binaryAvailable,
+    version: 'Pi Agent Core · 无需安装',
+    usable: true,
     authStatus: ready ? 'ok' : 'missing',
-    authMessage: !binaryAvailable
-      ? '内置 runtime 缺失：重装应用即可恢复（或设 OPENCODE_BIN 指向一个 opencode 可执行文件）。'
-      : ready
-        ? (view.apiKeyConfigured ? `已配置（•••• ${view.apiKeyTail}）` : '已配置（本地端点，无密钥）')
-        : '未配置端点与模型，请在设置里填写',
+    authMessage: ready
+      ? (view.apiKeyConfigured ? `已配置（•••• ${view.apiKeyTail}）` : '已配置（本地端点，无密钥）')
+      : '未配置端点与模型，请在设置里填写',
     canAttachImages: true,
     models: {
       list: list.map(item => options.length ? { ...item, reasoningOptions: options } : item),

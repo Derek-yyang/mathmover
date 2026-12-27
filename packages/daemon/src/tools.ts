@@ -78,6 +78,10 @@ export function buildBoardState(raw: RawState, cfg: ToolsConfig): BoardState {
     isIndependent: (n: string) => objectsMap[n]?.independent ?? false,
   };
   const objects: ObjectSummary[] = summarizeObjects(api);
+  for (const object of objects) {
+    const movable = objectsMap[object.name]?.movable;
+    if (object.type === 'point' && typeof movable === 'boolean') object.movable = movable;
+  }
   const sliders: SliderState[] = detectSliders(api).map((s) => ({
     ...s,
     // 页面侧的滑块没带 min/max/step，补上探测不到时的缺省并如实标注
