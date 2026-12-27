@@ -78,7 +78,7 @@ export default function OnlineModelSettings({
               使用默认
             </button>
           </div>
-          {!defaultAvailable && <p className="mt-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">默认模型未配置或不兼容。</p>}
+          {!defaultAvailable && <p className="mt-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">默认模型配置缺失或无效。</p>}
         </div>
 
         <form className="mt-4 space-y-4" onSubmit={save}>

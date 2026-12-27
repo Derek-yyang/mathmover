@@ -67,9 +67,6 @@ export function normalizeOnlineModelConfig(value: unknown): OnlineModelConfig {
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || privateHostname(hostname)) {
     throw new Error('API 地址必须是公开的 HTTPS 地址。');
   }
-  if (hostname === 'opencode.ai' && model.endsWith('-free')) {
-    throw new Error('该免费模型只允许 OpenCode 客户端使用。请选择支持通用 API 的模型。');
-  }
   if (/[\u0000-\u001f\u007f]/.test(model) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(apiKey)) {
     throw new Error('模型配置包含不支持的字符。');
   }

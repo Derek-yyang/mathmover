@@ -25,19 +25,30 @@ describe('online model config', () => {
     expect(JSON.stringify(metadata)).not.toContain(valid.baseUrl);
   });
 
-  it('rejects client-exclusive defaults while leaving public BYOK available', () => {
+  it('defers model access to the provider for both hosted and BYOK requests', () => {
     const baseUrl = 'https://opencode.ai/zen/v1';
     const model = 'deepseek-v4.1-flash-free';
     vi.stubEnv('MATHMOVER_ONLINE_API_KEY', valid.apiKey);
     vi.stubEnv('MATHMOVER_ONLINE_BASE_URL', baseUrl);
     vi.stubEnv('MATHMOVER_ONLINE_MODEL', model);
     vi.stubEnv('MATHMOVER_ONLINE_API_FORMAT', valid.apiFormat);
+    const config = { ...valid, baseUrl, model };
+    expect(onlineConfig()).toEqual(config);
+    expect(publicConfig()).toMatchObject({ ready: true, defaultModelLabel: model, supportsCustomModel: true });
+    expect(resolveRunConfig(undefined)).toEqual(config);
+    expect(resolveRunConfig(config)).toEqual(config);
+    expect(() => resolveRunConfig({ ...config, baseUrl: 'http://opencode.ai/zen/v1' })).toThrow('公开的 HTTPS 地址');
+    expect(() => resolveRunConfig({ ...config, apiKey: '' })).toThrow('请完整填写');
+    expect(resolveRunConfig({ ...valid, model })).toMatchObject({ model });
+  });
+  it('does not allow malformed defaults to block a valid custom model', () => {
+    vi.stubEnv('MATHMOVER_ONLINE_API_KEY', valid.apiKey);
+    vi.stubEnv('MATHMOVER_ONLINE_MODEL', 'example-free');
+    vi.stubEnv('MATHMOVER_ONLINE_BASE_URL', 'https://127.0.0.1/v1');
     expect(onlineConfig()).toBeNull();
     expect(publicConfig()).toMatchObject({ ready: false, supportsCustomModel: true });
-    expect(() => resolveRunConfig(undefined)).toThrow('不兼容');
-    expect(() => resolveRunConfig({ ...valid, baseUrl, model })).toThrow('OpenCode');
+    expect(() => resolveRunConfig(undefined)).toThrow('配置缺失或无效');
     expect(resolveRunConfig(valid)).toEqual(valid);
-    expect(resolveRunConfig({ ...valid, model })).toMatchObject({ model });
   });
   it('accepts a public HTTPS provider', () => {
     expect(normalizeOnlineModelConfig(valid)).toEqual(valid);

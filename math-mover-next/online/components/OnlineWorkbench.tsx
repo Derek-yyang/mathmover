@@ -380,7 +380,7 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
         onToggleFullscreen={() => setFullscreen(value => !value)} onExport={format => void exportFile(format)} />
       {error && <p role="alert" className="px-4 py-2 text-sm text-[var(--mm-text-amber-900)]">{error}</p>}
       {runtime && !selectedModelReady && <p role="status" className="px-4 py-2 text-sm text-[var(--mm-text-stone-500)]">
-        默认模型未配置或不兼容。<button type="button" className="font-medium underline underline-offset-2" onClick={onOpenModelSettings}>使用自己的模型</button>
+        默认模型配置缺失或无效。<button type="button" className="font-medium underline underline-offset-2" onClick={onOpenModelSettings}>使用自己的模型</button>
       </p>}
       <div className="relative mx-2 mb-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg border border-[var(--mm-border-stone-300)]">
         <CanvasStage onAppletReady={session.handleAppletReady} active={active} />
