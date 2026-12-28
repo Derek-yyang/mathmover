@@ -106,12 +106,20 @@ npm run dist
 
 ```mermaid
 flowchart LR
-  A[题目文字 / 截图] --> B[Agent CLI]
-  B --> C[MCP 工具面]
-  C --> D[本地 daemon]
+  A[题目文字 / 截图] --> L[本地工作台]
+  L --> P[内置 Pi Agent Core]
+  P --> T[进程内 MathMover 工具]
+  L --> C[外部 Claude Code / Codex / dsh]
+  C --> M[MCP stdio]
+  T --> D[本地 daemon]
+  M --> D
   D <--> E[Next 工作台]
   E <--> F[GeoGebra 2D / 3D]
   D <--> G[(本地课件与版本记录)]
+  A2[浏览器在线版] --> W[WebSocket]
+  W --> OP[在线 Pi Agent Core]
+  OP --> OT[内存 MCP 工具]
+  OT --> F
 ```
 
 LLM 负责理解题意和安排构造顺序，具体几何对象由 GeoGebra 执行。daemon 把 Agent 的工具调用转成画布操作，并把对象清单、滑块状态和截图返回给 Agent。这样，Agent 能看见自己刚刚画出的结果，再决定下一步。

@@ -208,10 +208,13 @@ Windows 版本目前**不做代码签名**。实际影响与应对：
 - 内置 Agent 之外的 Claude Code / Codex / dsh 仍要求用户自己安装；没装时只是选择器里不可用。
 - 卸载/升级时的用户数据在 `%LOCALAPPDATA%\MathMover`，不随应用目录走。
 
-## macOS 测试包验收（2026-10-23）
+## macOS 测试包验收（2026-10-23，历史记录）
+
+以下记录保留当时的验收事实。当前桌面包已迁移到 Pi Agent Core，旧 OpenCode 运行时
+不再随包分发，运行时资产检查会主动拒绝旧 OpenCode 文件。
 
 - [原生 arm64 Actions 构建](https://github.com/Derek-yyang/mathmover/actions/runs/39825333867)通过，产出 `MathMover-0.0.3-mac-arm64.dmg` 和 `.zip`；测试 artifact 保留 7 天，可重新手动构建。
-- 应用、随包 Node 和 OpenCode 均为 arm64；执行权限、包内依赖、本地签名、Dock 图标与 DMG 校验通过。
+- 应用、随包 Node 和当时的 Agent 运行时均为 arm64；执行权限、包内依赖、本地签名、Dock 图标与 DMG 校验通过。
 - 打包版完成 GeoGebra 的 A/B/c 构造；两轮 mock 模型对话保留上下文，无页面脚本错误；两条测试均确认应用正常退出。
 - 托盘生命周期、平台资源选择与 Finder PATH 测试通过；Windows 打包版构造与两轮 mock 对话回归通过。
 - 0.0.3 Mac 测试包已完成用户实机测试；真实模型服务与外部 CLI 的完整兼容性仍需继续验证。Developer ID 和 Apple 公证尚未配置。

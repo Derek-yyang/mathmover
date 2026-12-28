@@ -178,7 +178,10 @@ Chat Completions 和 Responses 默认不传 max_tokens/max_output_tokens，额�
 
 未对多题、图片题或数学正确率做对照；本次简单请求不能证明总体延迟改善。
 
-## 写法分层：固定写法进 skill、SOP 库只留条件写法（2026-10-10）
+## 写法分层：固定写法进 skill、SOP 库只留条件写法（2026-10-10，历史记录）
+
+本节记录旧 Python 一次性管线与 Agent 链路共用知识的历史验证。Python 管线已经退役，
+当前内置 Agent 使用 Pi Agent Core，知识装配与工具链以当前源码和 `skills/README.md` 为准。
 
 按「每题必用的 GGB 写法从 SOP 库剔除、直接进 skill」的分工裁定重构：
 

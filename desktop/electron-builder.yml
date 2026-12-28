@@ -12,7 +12,9 @@ copyright: Copyright © 2026 MathMover
 artifactName: ${productName}-${version}-Setup.${ext}
 
 win:
-  icon: build-resources/icon.png
+  # Use the checked-in ICO on Windows. Converting the PNG during every build
+  # is unnecessary and can fail under newer Node runtimes on Windows.
+  icon: build-resources/icon.ico
 
 # Apple 芯片分发包；Node 和 Next 原生依赖均在同架构 Mac runner 上构建。
 mac:

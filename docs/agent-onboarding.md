@@ -1,54 +1,40 @@
-# Agent 接入门槛：检测、安装引导与 BYOK
+# Agent 接入门槛：Pi、外部 CLI 与 BYOK
 
-MathMover 的核心闭环靠驱动第三方 agent。历史上这要求用户先装好至少一个受支持的
-CLI（Claude Code / Codex / dsh）；本组改动把这道门槛从三个方向拆软，架构不变
-（仍是「接本机、免 API key」为主），只补边缘。
+MathMover 现在有两条本地 Agent 通路和一条在线通路。内置 Agent 使用 Pi Agent Core，
+外部 Agent 继续兼容 Claude Code、Codex 与 dsh。三条通路共用 Agent 事件契约、画板工具
+和数学领域知识，但它们的传输方式与凭据边界不同。
 
-## 三档
+## 内置 Pi Agent
 
-1. **扩发现**（`packages/agent-runtime/src/resolve.ts`）：探测顺序为
-   `*_BIN` 显式覆盖（CLAUDE_BIN / CODEX_BIN / DSH_BIN）→ PATH（含
-   fallbackBins 分叉名）→ Codex 桌面 app bundle（macOS 专属，`Codex.app/
-   Contents/Resources/codex`）。显式覆盖**不做 PATH 回退**：指错了如实不可用，
-   不静默换二进制（「绝不自动降级」裁决的延伸）。
-2. **安装向导**（设置 → 课件生成 Agent）：「可安装」分组列出未检测到的 agent，
-   安装 / 配置文档双链接 + 四步引导（装 CLI → 登录 → 刷新检测 → 选中）；
-   附 PATH 排错与 `*_BIN` 提示。链接只打开官方页面，不代装。
-3. **BYOK 内置构造通路**：不装任何 CLI 也能跑构造。自带 OpenAI 兼容端点 +
-   密钥 + 模型（设置里配置），agent 内核是本服务的工具调用循环
-   （`packages/agent-runtime/src/byok.ts`，对齐 OpenDesign 的 byok-tools 模式），
-   ggb_* 真工具经 mcp-stdio 拿（schema 走 tools/list、执行走 tools/call，
-   语义与真实 agent 完全一致）。
+内置入口位于 `math-mover-next/lib/server/pi-agent.ts`，Provider 适配位于
+`math-mover-next/lib/server/pi-provider.ts`。Pi 在本地和在线版都直接调用共享的
+进程内工具，不需要安装 CLI。
 
-## BYOK 的边界（产品裁决，2026-10-13 对齐 OpenDesign 修订）
+- 本地接口由 `math-mover-next/app/api/agent/route.ts` 提供 NDJSON 事件流。
+- 在线接口由 `math-mover-next/online/app/api/run/route.ts` 提供 WebSocket。
+- 图片以模型协议支持的内联格式传入。
+- 工具调用最多运行 24 个 Pi turn，达到上限时保留已经产生的安全事件。
+- 工具只能访问受管的课件工作稿和当前画板，不能执行任意命令或读写任意文件。
 
-- **密钥保管（桌面化形态）**：key 存应用数据目录 `byok.json`，由本机应用保管——
-  与 codex 配置在 cc-switch、claude 配置在 settings.json 同构（内置 agent 的
-  「agent 配置」进应用自己的配置存储）。界面只回显 `apiKeyConfigured` + 尾 4 位
-  （`•••• abcd`），**完整 key 永不回传浏览器**；请求体也不再携带 key。
-  保存三态：非空覆盖 / 空串或不传保留 / null 清除。课件备份只打包数据库及其
-  引用资源（courseware-store.createBackup），byok.json 天然不在备份包里。
-- **流式**（对齐 OpenDesign 的 SSE BYOK）：请求 `stream:true`，正文按 delta 逐块
-  转 text-delta 事件、tool_call 增量片段拼装；端点不支持流式时回落非流式 JSON。
-- **轮次上限 5**：单次请求内工具往返的上限（跑飞防烧阀值），超限**优雅收尾**——
-  已吐正文保留、不发 error（OpenDesign 原话：close the stream gracefully）。
-  为什么不是 OpenDesign 的 3：我们的做题主路径是 get_expert_prompt → get_sop_cards
-  → ggb_apply（回执带行级与动点自洽明细）→ 改掉问题行再 apply，四步依赖之后才轮到
-  收尾，3 会卡死自检；5 给正常路径留一次修正空间。跑飞是十几个来回，5 与 3 的防线意义相同。
-- **图片输入不支持**（OpenDesign 同样未做；其 BYOK 工具是输出向的媒体生成）。
-  未配置端点/模型时如实 400 拒发。
-- **模型清单**：BYOK 的「agent 配置」就是设置表单——与「清单以 agent 配置为
-  唯一真相、不留手填入口」的裁决同构。
+BYOK 配置保存在应用数据目录的 `byok.json`。界面只回显是否配置和密钥尾部，完整密钥
+不会回传到浏览器、课件备份或日志。在线版的自带密钥只保存在当前页面内存和本轮请求中。
 
-## 验证
+## 外部 CLI
 
-- 单元（vitest）：`*_BIN` 覆盖优先/坏覆盖不回退/键名映射；BYOK 工具循环
-  （SSE 流式与 tool_call 增量拼装、非流式回落、tool_calls 循环、回喂、
-  HTTP 错误、轮次用尽优雅收尾、cancel、非法端点）；配置仓三态与掩码
-  （byok-store.test.mjs）。
-- 浏览器/API 验收：`node scripts/verify-byok-flow.mjs`——掩码 GET、设置表单
-  保存（尾 4 位回显、key 本体不出仓）、选择器切换，完整 BYOK 循环直打
-  /api/agent（SSE 事件流、mcp-stdio 工具闭环 9 工具、结果回喂、未配置 400），
-  结束还原配置。工具只用只读 ggb_get_state，不写画布、不写课件库、不调真实模型。
-- UI 发送路径的画布前置（未连接画板拒发 503）是既有正确行为；headless 页
-  画布不连 daemon，故验收在 API 段覆盖循环、浏览器段覆盖表单。
+`packages/agent-runtime/src/resolve.ts` 负责检测 Claude Code、Codex 和 dsh。检测顺序是
+`*_BIN` 显式路径、PATH 和平台专用候选路径。显式路径无效时不会静默回退到其他二进制。
+
+外部 CLI 通过 MCP stdio 使用 daemon 工具。它们仍然使用 `packages/agent-runtime` 中的
+事件、图片递送、会话恢复和取消逻辑。没有安装的 CLI 只会在选择器中显示为不可用。
+
+## 在线通路
+
+在线版在函数进程中运行 Pi，并通过内存 MCP 连接 MathMover 工具。浏览器只保存当前课件
+的标题、指令账本和对话记录。默认模型受在线免费体验配额限制，自带模型不占用该配额。
+
+## 验证入口
+
+- Agent Core、Provider 和本地路由回归位于 `math-mover-next/tests/`。
+- 在线 Pi 回归使用 `node scripts/verify-pi-online-build.mjs`。
+- 桌面包回归使用 `desktop/scripts/verify.mjs` 和 `desktop/scripts/verify-agent.mjs`。
+- 外部 CLI 的探测、事件解析和图片递送回归位于 `packages/agent-runtime/test/`。
