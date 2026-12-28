@@ -35,7 +35,9 @@ export async function GET(req: Request) {
       // 默认模型的免费体验受按 IP 与全站配额限制；自带模型（provider）不占免费次数。
       const authorizeDefault = async () => {
         const quota = await consumeFreeRun({ ip: clientIp });
-        if (!quota.allowed) throw new Error(freeRunQuotaMessage(quota));
+        if (!quota.allowed) {
+          throw new PiAgentError(freeRunQuotaMessage(quota), quota.reason === 'exceeded' ? 'quota_exhausted' : undefined);
+        }
       };
       const task = message.type === 'probe'
         ? Promise.all([channel.call('ping'), probeOnlineRuntime()]).then(([result, runtime]) => channel.send({ type: 'probe-result', ok: result === true, ...runtime }))

@@ -5,6 +5,7 @@ import { CanvasChannel } from './channel';
 import { probeOnlineRuntime, runOnline, validateRun } from './run';
 import { GgbTools } from '../../../packages/daemon/src/tools.ts';
 import { PI_VERSION } from '@/lib/server/pi-version';
+import { onlineQuotaNotice } from '../quota-notice';
 
 // Only replace endpoint resolution. Exercise the production Pi loop, provider SDK,
 // MathMover tools, file isolation, model stream and canvas channel in-process.
@@ -78,7 +79,7 @@ it('checks bundled knowledge without contacting a model', async () => {
 });
 
 it.each([
-  ['FreeUsageLimitError', '免费用量已达上限', 'quota_exhausted'],
+  ['FreeUsageLimitError', '在线额度已用完，请稍后再试。', 'quota_exhausted'],
   ['RateLimitError', '暂时限流', undefined],
   ['Forbidden', '拒绝访问', undefined],
 ] as const)('classifies the actual provider refusal %s without leaking the response or retrying', async (type, expected, code) => {
@@ -91,6 +92,25 @@ it.each([
     expect(messages.some(m => m.event?.kind === 'done')).toBe(false);
     expect(channel.applied).toBe(0);
   });
+});
+
+it('keeps provider quota errors separate for visitors using their own keys', async () => {
+  const { channel } = canvas();
+  const authorize = vi.fn(async () => {});
+  await withModel(['FreeUsageLimitError'], async requests => {
+    await expect(runOnline(channel, { text: '测试', provider: { model: 'test' } }, AbortSignal.timeout(30000), authorize))
+      .rejects.toMatchObject({ code: 'quota_exhausted', message: expect.stringContaining('免费用量已达上限') });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+  });
+});
+
+it('shows a short hosted quota notice without a guessed reset time or duplicate details', () => {
+  expect(onlineQuotaNotice('在线额度已用完，请稍后再试。')).toEqual({
+    kind: 'quota', title: '在线额度已用完', guidance: '请稍后再试。', detail: '请稍后再试。',
+  });
+  const reason = '本周免费体验次数已用完，北京时间周一 0 点重置。';
+  expect(onlineQuotaNotice(reason)).toMatchObject({ title: '在线额度已用完', guidance: reason });
 });
 
 it('rejects invalid input, cancellation and exhausted quota before contacting a model', async () => {

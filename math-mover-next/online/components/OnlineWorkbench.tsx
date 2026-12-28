@@ -21,6 +21,7 @@ import type { OnlineModelConfig } from '../model-config';
 import type { PickableModel } from '@/components/dashboard/ComposerModelPicker';
 import OnlineModelSettings from './OnlineModelSettings';
 import { recentHistory } from '../history';
+import { onlineQuotaNotice } from '../quota-notice';
 import type { OnlineCoursewarePage } from '../storage';
 import { useCoursewarePool } from '../useCoursewarePool';
 
@@ -265,9 +266,11 @@ function Workspace({ page, active, onTitle, onMessagesChange, onCommandsChange, 
     const report = (message: string, code?: 'quota_exhausted', incomplete = false) => {
       if (sawError) return;
       sawError = true;
-      const diagnostic = incomplete
-        ? { kind: 'incomplete' as const, title: '本轮未完成', guidance: message, detail: message }
-        : agentFailure({ stage: 'runtime', message, code });
+      const diagnostic = selectedModel === 'default' && code === 'quota_exhausted'
+        ? onlineQuotaNotice(message)
+        : incomplete
+          ? { kind: 'incomplete' as const, title: '本轮未完成', guidance: message, detail: message }
+          : agentFailure({ stage: 'runtime', message, code });
       patch(value => ({ ...value, meta: { ...value.meta, retry: undefined, errorMessage: diagnostic.detail, diagnostic, status: 'error' } }));
     };
     const consume = (event: AgentEvent & { incomplete?: boolean }) => {

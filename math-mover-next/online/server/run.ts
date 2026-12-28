@@ -10,6 +10,7 @@ import { PI_VERSION } from '@/lib/server/pi-version';
 import { redactAgentError } from '@/lib/agent-diagnostics';
 import { resolveRunConfig } from './config';
 import { normalizeOnlineReasoningEffort } from '../model-config';
+import { ONLINE_QUOTA_MESSAGE } from '../quota-notice';
 import type { CanvasChannel } from './channel';
 import { MAX_HISTORY_CHARS, MAX_HISTORY_TURNS } from '../history';
 
@@ -91,6 +92,9 @@ export async function runOnline(channel: CanvasChannel, input: RunInput, signal:
     runSignal.throwIfAborted();
   } catch (error) {
     if (timeout.aborted) throw new PiAgentError('本次生成达到体验时限，请缩小题目范围后继续。');
+    if (hosted && error instanceof PiAgentError && error.code === 'quota_exhausted') {
+      throw new PiAgentError(ONLINE_QUOTA_MESSAGE, error.code);
+    }
     throw error;
   } finally {
     runSignal.removeEventListener('abort', stopCalls);
