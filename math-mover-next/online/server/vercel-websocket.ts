@@ -9,7 +9,7 @@ function getContext(): UpgradeContext {
   return (globalThis as Record<symbol, { get?: () => UpgradeContext } | undefined>)[REQUEST_CONTEXT]?.get?.() ?? {};
 }
 
-/** Same platform handshake as @vercel/functions, with ws loaded statically. */
+/** Same platform request-context handshake, with ws loaded statically. */
 export async function upgradeWebSocketCompat(
   handler: (socket: WebSocket) => void | Promise<void>,
   options: { maxPayload?: number } = {},

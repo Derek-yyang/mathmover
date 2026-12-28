@@ -41,15 +41,6 @@ function parsePropertyLine(raw: string): { head: string; target: string } | null
   return { head: m[1], target: m[2] };
 }
 
-/**
- * 属性行判定 —— **假失败陷阱的公共判据**。
- * `evalCommand('SetColor(...)')` 成功也返回 false（case-01 教训），
- * 判成败必须走这里，不能看返回值。
- */
-export function isPropertyLine(raw: string): boolean {
-  return parsePropertyLine(raw) !== null;
-}
-
 export function classifyLine(raw: string): { kind: GgbCommand['kind']; name: string | null } {
   const line = raw.trim();
   if (!line) return { kind: 'blank', name: null };

@@ -102,7 +102,7 @@ async function main(): Promise<void> {
     toolsForWindow: (id, coursewareId) => new GgbTools(id ? bridge.forWindow(id) : bridge,
       { ...cfg, workdir: workspaceDir(store.root, coursewareId) }) });
   log(`本地课件库: ${store.root}（与安装目录分离）`);
-  log(`HTTP 工具面已监听 http://127.0.0.1:${args.httpPort}（/api/health|state|apply|diff|reset）`);
+  log(`HTTP 工具面已监听 http://127.0.0.1:${args.httpPort}（/api/health|state|apply|construction|reset）`);
 
   if (args.transport === 'stdio') {
     log('MCP stdio 已就绪，等待 agent 连接…');

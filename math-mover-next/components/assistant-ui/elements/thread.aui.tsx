@@ -68,7 +68,6 @@ import {
   useRef,
   type ComponentType,
   type FC,
-  type PropsWithChildren,
   type ReactNode,
 } from "react";
 
@@ -92,12 +91,6 @@ export type ThreadComponents = {
   AssistantMessage?: ComponentType | undefined;
   Welcome?: ComponentType | undefined;
   ToolFallback?: ToolCallMessagePartComponent | undefined;
-  ToolGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
-  ReasoningGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
 };
 
@@ -622,8 +615,6 @@ const MessageError: FC = () => {
 export const AssistantMessage: FC<{ before?: ReactNode; after?: ReactNode; error?: ReactNode }> = ({ before, after, error }) => {
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
-    ToolGroup,
-    ReasoningGroup,
     TaskGroup: TaskGroupComponent,
   } = useContext(ThreadComponentsContext);
   const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
@@ -653,9 +644,6 @@ export const AssistantMessage: FC<{ before?: ReactNode; after?: ReactNode; error
                   <TaskGroupComponent group={part} />
                 ) : null;
               case "group-tool":
-                if (ToolGroup) {
-                  return <ToolGroup group={part}>{children}</ToolGroup>;
-                }
                 return (
                   <ToolGroupRoot variant="ghost">
                     <ToolGroupTrigger
@@ -666,11 +654,6 @@ export const AssistantMessage: FC<{ before?: ReactNode; after?: ReactNode; error
                   </ToolGroupRoot>
                 );
               case "group-reasoning": {
-                if (ReasoningGroup) {
-                  return (
-                    <ReasoningGroup group={part}>{children}</ReasoningGroup>
-                  );
-                }
                 const running = part.status.type === "running";
                 return (
                   <ReasoningRoot streaming={running}>
