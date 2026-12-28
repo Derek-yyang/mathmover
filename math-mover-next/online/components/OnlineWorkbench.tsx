@@ -46,7 +46,7 @@ function Workbench() {
   const {
     pages, active, mounted, storageState, storageError,
     activate, addPage, rename, updateMessages, updateCommands,
-    setPageBusy, hibernate, snapshotFor, consumeSnapshot,
+    setPageBusy, hibernate, snapshotFor, consumeSnapshot, retryStorage,
   } = useCoursewarePool();
   const [sidebar, setSidebar] = useState(true);
   const [customModel, setCustomModel] = useState<OnlineModelConfig | null>(null);
@@ -74,6 +74,7 @@ function Workbench() {
           {storageError && <p role="alert" className="mt-3 px-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">
             {storageState === 'error' ? '本地记录读取失败，当前内容不会覆盖原记录。' : storageError}
           </p>}
+          {storageState === 'error' && <button type="button" className="mt-2 px-2 text-xs font-medium text-[var(--mm-text-emerald-700)] underline underline-offset-2" onClick={retryStorage}>重新读取</button>}
         </div>}
       </aside>
       <main className="relative min-w-0 flex-1">

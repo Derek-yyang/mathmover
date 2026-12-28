@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { loadOnlineWorkbench, saveOnlineWorkbench, type OnlineWorkbenchState } from '../storage';
+import { INDEXED_DB_TIMEOUT_MS, openIndexedDatabase } from '@/lib/indexed-db';
 
 let databaseId = 0;
 const nextDatabase = () => `mathmover-online-test-${databaseId++}`;
@@ -54,4 +55,19 @@ it('rejects malformed state before writing it', async () => {
   const database = nextDatabase();
   await expect(saveOnlineWorkbench({ ...state(), activeId: 'missing' }, database)).rejects.toThrow('不合法');
   await expect(loadOnlineWorkbench(database)).resolves.toBeNull();
+});
+
+it('times out a stalled IndexedDB open without deleting stored data', async () => {
+  const original = globalThis.indexedDB;
+  vi.useFakeTimers();
+  vi.stubGlobal('indexedDB', { open: () => ({}) });
+  try {
+    const pending = openIndexedDatabase(`mathmover-online-timeout-${databaseId++}`, 1, () => {});
+    const assertion = expect(pending).rejects.toThrow('在线课件读取超时');
+    await vi.advanceTimersByTimeAsync(INDEXED_DB_TIMEOUT_MS);
+    await assertion;
+  } finally {
+    vi.stubGlobal('indexedDB', original);
+    vi.useRealTimers();
+  }
 });

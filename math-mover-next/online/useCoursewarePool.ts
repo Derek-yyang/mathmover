@@ -31,6 +31,7 @@ export function useCoursewarePool() {
   const [active, setActive] = useState('');
   const [storageState, setStorageState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [storageError, setStorageError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [mounted, setMounted] = useState<Set<string>>(() => new Set());
   const activeRef = useRef('');
   const runningRef = useRef(new Set<string>());
@@ -51,6 +52,12 @@ export function useCoursewarePool() {
       error => setStorageError(errorMessage(error)),
     );
     saveChain.current = saveChain.current.then(write, write);
+  }, [loadAttempt]);
+
+  const retryStorage = useCallback(() => {
+    setStorageError('');
+    setStorageState('loading');
+    setLoadAttempt(previous => previous + 1);
   }, []);
 
   useEffect(() => {
@@ -160,6 +167,6 @@ export function useCoursewarePool() {
     pages, active, mounted, storageState, storageError,
     activate, addPage, rename, updateMessages, updateCommands,
     setPageBusy, hibernate, snapshotFor,
-    consumeSnapshot,
+    consumeSnapshot, retryStorage,
   };
 }

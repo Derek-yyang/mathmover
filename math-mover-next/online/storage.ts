@@ -1,4 +1,4 @@
-import { openIndexedDatabase, requestResult, transactionDone } from '@/lib/indexed-db';
+import { INDEXED_DB_TIMEOUT_MS, openIndexedDatabase, requestResult, transactionDone } from '@/lib/indexed-db';
 import type { AgentChatMessage } from '@/components/dashboard/types';
 
 /**
@@ -102,14 +102,23 @@ export async function loadOnlineWorkbench(databaseName = ONLINE_WORKBENCH_DATABA
     const database = await openOnlineDatabase(databaseName);
     const transaction = database.transaction('state', 'readonly');
     const done = transactionDone(transaction);
-    const value = await requestResult(transaction.objectStore('state').get(STATE_KEY));
-    await done;
+    const value = await Promise.race([
+      (async () => {
+        const result = await requestResult(transaction.objectStore('state').get(STATE_KEY));
+        await done;
+        return result;
+      })(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('在线课件读取超时，请点击“重新读取”重试。')), INDEXED_DB_TIMEOUT_MS)),
+    ]);
     if (value === undefined) return null;
     const state = normalizeState(value, true);
     if (!state) throw new Error('本地课件记录格式无效');
     return state;
   } catch (error) {
-    throw new Error('在线课件读取失败，已停止覆盖原有记录', { cause: error });
+    const message = error instanceof Error && error.message.includes('超时')
+      ? error.message
+      : '在线课件读取失败，已停止覆盖原有记录';
+    throw new Error(message, { cause: error });
   }
 }
 
