@@ -36,7 +36,7 @@ function errorMessage(error: unknown) {
 }
 
 export default function OnlineWorkbench() {
-  return <AgentRuntimeProvider><Workbench /></AgentRuntimeProvider>;
+  return <AgentRuntimeProvider runtimeEndpoint="/api/run"><Workbench /></AgentRuntimeProvider>;
 }
 
 function Workbench() {

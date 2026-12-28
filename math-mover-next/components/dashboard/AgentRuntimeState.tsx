@@ -39,7 +39,7 @@ interface AgentRuntimeState {
 
 const AgentRuntimeContext = createContext<AgentRuntimeState | null>(null);
 
-export function AgentRuntimeProvider({ children }: { children: ReactNode }) {
+export function AgentRuntimeProvider({ children, runtimeEndpoint = '/api/agent' }: { children: ReactNode; runtimeEndpoint?: string }) {
   const [runtimes, setRuntimes] = useState<RuntimeOption[]>([]);
   const [activeRuntimeId, setActiveRuntimeId] = useState<string>();
   const [detecting, setDetecting] = useState(true);
@@ -70,7 +70,8 @@ export function AgentRuntimeProvider({ children }: { children: ReactNode }) {
     setDetecting(true);
     setDetectionError(null);
     try {
-      const response = await fetch(options?.fresh === false ? '/api/agent' : '/api/agent?fresh=1', { signal: controller.signal });
+      const endpoint = runtimeEndpoint === '/api/agent' && options?.fresh !== false ? '/api/agent?fresh=1' : runtimeEndpoint;
+      const response = await fetch(endpoint, { signal: controller.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}：${agentResponseError(await response.text())}`);
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.runtimes) || data.runtimes.some((item: RuntimeOption) =>
@@ -99,7 +100,7 @@ export function AgentRuntimeProvider({ children }: { children: ReactNode }) {
       clearTimeout(timeout);
       if (pending.current === controller) setDetecting(false);
     }
-  }, []);
+  }, [runtimeEndpoint]);
 
   useEffect(() => {
     try { setActiveRuntimeId(localStorage.getItem('mm.agentId') || undefined); } catch {}
