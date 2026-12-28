@@ -70,9 +70,9 @@ function Workbench() {
           <button className="mb-7 flex w-full items-center gap-2 rounded-lg p-2 text-sm text-emerald-700 hover:bg-emerald-50" onClick={addPage}><Plus size={16} />新建课件</button>
           <p className="mb-2 px-2 text-xs text-[var(--mm-text-stone-500)]">本地课件</p>
           {pages.map(page => <button key={page.id} onClick={() => activate(page.id)} className={`mb-1 block w-full truncate rounded-lg px-2 py-2 text-left text-sm ${active === page.id ? 'bg-[var(--mm-bg-emerald-50)] text-[var(--mm-text-emerald-700)]' : 'hover:bg-[var(--mm-bg-stone-100)]'}`}>{page.title}</button>)}
-          <p className="mt-6 px-2 text-xs leading-5 text-[var(--mm-text-stone-500)]">课件与对话保存在此浏览器；清除站点数据会一并删除。</p>
+          {storageState !== 'error' && <p className="mt-6 px-2 text-xs leading-5 text-[var(--mm-text-stone-500)]">课件与对话保存在此浏览器，清除站点数据会一并删除。</p>}
           {storageError && <p role="alert" className="mt-3 px-2 text-xs leading-5 text-[var(--mm-text-amber-900)]">
-            {storageState === 'error' ? '本地记录读取失败，当前内容不会覆盖原记录。' : storageError}
+            {storageError}{storageState === 'error' && '临时课件不会自动保存。重新读取前，请先导出需要保留的内容。'}
           </p>}
           {storageState === 'error' && <button type="button" className="mt-2 px-2 text-xs font-medium text-[var(--mm-text-emerald-700)] underline underline-offset-2" onClick={retryStorage}>重新读取</button>}
         </div>}

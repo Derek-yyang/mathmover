@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { loadOnlineWorkbench, saveOnlineWorkbench, type OnlineWorkbenchState } from '../storage';
-import { INDEXED_DB_TIMEOUT_MS, openIndexedDatabase } from '@/lib/indexed-db';
+import { openIndexedDatabase, requestResult, transactionDone } from '@/lib/indexed-db';
 
 let databaseId = 0;
 const nextDatabase = () => `mathmover-online-test-${databaseId++}`;
@@ -57,17 +57,40 @@ it('rejects malformed state before writing it', async () => {
   await expect(loadOnlineWorkbench(database)).resolves.toBeNull();
 });
 
-it('times out a stalled IndexedDB open without deleting stored data', async () => {
-  const original = globalThis.indexedDB;
+it.each(['open', 'read'])('keeps existing pages and allows a fresh retry after a stalled %s', async phase => {
+  const name = nextDatabase();
+  const db = await openIndexedDatabase(name, 1, database => database.createObjectStore('state'));
+  const tx = db.transaction('state', 'readwrite');
+  const original = state();
+  tx.objectStore('state').put(original, 'workbench');
+  await transactionDone(tx);
+  const request = {} as IDBOpenDBRequest;
+  const open = vi.spyOn(indexedDB, 'open').mockReturnValueOnce(request);
+  const close = vi.fn();
+  const transaction = vi.fn(() => ({ objectStore: () => ({ get: () => ({}) }) }));
+  const finishOpen = () => {
+    Object.assign(request, { result: { close, transaction } });
+    request.onsuccess!(new Event('success'));
+  };
   vi.useFakeTimers();
-  vi.stubGlobal('indexedDB', { open: () => ({}) });
   try {
-    const pending = openIndexedDatabase(`mathmover-online-timeout-${databaseId++}`, 1, () => {});
-    const assertion = expect(pending).rejects.toThrow('在线课件读取超时');
-    await vi.advanceTimersByTimeAsync(INDEXED_DB_TIMEOUT_MS);
+    const assertion = expect(loadOnlineWorkbench(name)).rejects.toThrow('读取超时');
+    await vi.advanceTimersByTimeAsync(6000);
+    if (phase === 'read') finishOpen();
+    await vi.advanceTimersByTimeAsync(2000);
     await assertion;
+    vi.useRealTimers();
+    const restored = await loadOnlineWorkbench(name);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(restored?.pages.map(page => page.title)).toEqual(['圆', '动点']);
+    if (phase === 'open') finishOpen();
+    const stored = await requestResult(db.transaction('state').objectStore('state').get('workbench'));
+    expect(stored).toEqual(original);
+    expect(close).toHaveBeenCalledOnce();
+    expect(transaction).toHaveBeenCalledTimes(phase === 'open' ? 0 : 1);
   } finally {
-    vi.stubGlobal('indexedDB', original);
+    open.mockRestore();
+    db.close();
     vi.useRealTimers();
   }
 });

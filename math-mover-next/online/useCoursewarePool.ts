@@ -52,7 +52,7 @@ export function useCoursewarePool() {
       error => setStorageError(errorMessage(error)),
     );
     saveChain.current = saveChain.current.then(write, write);
-  }, [loadAttempt]);
+  }, []);
 
   const retryStorage = useCallback(() => {
     setStorageError('');
@@ -74,7 +74,8 @@ export function useCoursewarePool() {
       setStorageState('ready');
     }).catch(error => {
       if (cancelled) return;
-      const fallback = createPage();
+      // Keep late callbacks from the temporary board away from the saved 'initial' page.
+      const fallback = createPage(`temporary-${loadAttempt}`);
       activeRef.current = fallback.id;
       runningRef.current = new Set();
       snapshots.current.clear();
@@ -85,7 +86,7 @@ export function useCoursewarePool() {
       setStorageError(errorMessage(error));
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [loadAttempt]);
 
   useEffect(() => {
     if (storageState !== 'ready' || !pages.length) return;
