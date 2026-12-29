@@ -12,6 +12,7 @@ import styles from './landing.module.css';
 // Each desktop release publishes this fixed-name copy alongside versioned assets.
 const desktopDownloadUrl = '/download/windows';
 const macDownloadUrl = '/download/mac';
+const showOnlineExperience = false;
 const onlineExperienceUrl = 'https://demo.mathmover.top/dashboard';
 const githubReleaseUrl = 'https://github.com/Derek-yyang/mathmover/releases/latest';
 const macInstallHelpUrl = 'https://github.com/Derek-yyang/mathmover/blob/master/docs/macos-install.md';
@@ -47,7 +48,9 @@ export default function LandingPage() {
               <Github size={20} aria-hidden="true" />
             </a>
             <ThemeToggle />
-            <a href={onlineExperienceUrl} className={styles.navAction} aria-label="打开 MathMover 在线体验">在线体验 <ArrowUpRight size={15} aria-hidden="true" /></a>
+            {showOnlineExperience && (
+              <a href={onlineExperienceUrl} className={styles.navAction} aria-label="打开 MathMover 在线体验">在线体验 <ArrowUpRight size={15} aria-hidden="true" /></a>
+            )}
           </div>
       </LandingHeader>
       <main id="main">
