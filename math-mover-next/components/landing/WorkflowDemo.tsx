@@ -47,6 +47,7 @@ const imageAdapter=new SimpleImageAttachmentAdapter();
 const choiceAngles:Record<DemoCaseId,number>={conic:-3,function:2,solid:-1.5};
 const imageGrab={x:.28,y:.55};
 const mockAction=()=>{};
+const webp=(url:string)=>url.replace(/\.png$/i,'.webp');
 
 // This is the actual message composition used by AssistantChatMessage.tsx.
 function MessageBody(){
@@ -117,7 +118,7 @@ export default function WorkflowDemo({embedded=false}:{embedded?:boolean}){
   const example=workflowCases.find(value=>value.id===selectedId)!;
   const prompt=prompts[selectedId];
   const response=example.response,problemUrl=example.image;
-  const photo=useMemo<CompleteAttachment>(()=>({id:`demo-${example.id}`,type:'image',name:example.fileName,contentType:'image/png',status:{type:'complete'},content:[{type:'image',image:example.image}]}),[example]);
+   const photo=useMemo<CompleteAttachment>(()=>({id:`demo-${example.id}`,type:'image',name:example.fileName,contentType:'image/webp',status:{type:'complete'},content:[{type:'image',image:webp(example.image)}]}),[example]);
   const [progress,setProgress]=useState(0);
   const [reduced,setReduced]=useState(false);
   const [engineMounted,setEngineMounted]=useState(false);
@@ -227,7 +228,7 @@ export default function WorkflowDemo({embedded=false}:{embedded?:boolean}){
   const clockNow=baseTime+Math.floor(part(p,timing.send,timing.responseComplete)*executionDuration/1000)*1000;
   const messages=useMemo<AgentChatMessage[]>(()=>{
     if(!sent)return [];
-    const result:AgentChatMessage[]=[{id:'question',role:'user',content:prompt,createdAt:baseTime,attachments:[{id:'question-photo',name:example.fileName,url:problemUrl,contentType:'image/png'}]}];
+     const result:AgentChatMessage[]=[{id:'question',role:'user',content:prompt,createdAt:baseTime,attachments:[{id:'question-photo',name:example.fileName,url:webp(problemUrl),contentType:'image/webp'}]}];
     if(p>=timing.toolsStart){
       const steps=toolWindows.flatMap(([start,end],i)=>p>=start?[{id:`tool-${i}`,name:toolNames[i],status:(p>=end?'returned':'running') as 'returned'|'running',startedAt:executionTimeAt(start),endedAt:p>=end?executionTimeAt(end):undefined}]:[]);
       const execution:AgentExecution={status:p>=timing.responseComplete?'completed':'running',startedAt:baseTime,endedAt:p>=timing.responseComplete?baseTime+executionDuration:undefined,steps};
@@ -382,11 +383,11 @@ export default function WorkflowDemo({embedded=false}:{embedded?:boolean}){
       </div>
       {!reduced&&p<timing.zoomStart&&<div className="workflow-choices" aria-label="选择题图演示" style={{opacity:1-smooth(part(p,timing.handoffEnd,timing.zoomStart))}}>
         {workflowCases.map(option=><button key={option.id} type="button" ref={node=>{choiceRefs.current[option.id]=node;}} className="workflow-choice" data-case={option.id} aria-label={`选择${option.label}题图：${option.title}`} aria-pressed={option.id===selectedId} disabled={!selectingChoice} onClick={()=>selectExample(option.id)} style={{opacity:option.id===selectedId&&p>=timing.dragStart?0:undefined}}>
-          <img src={option.image} alt={`${option.label}示例题图`}/>
+           <picture><source srcSet={webp(option.image)} type="image/webp"/><img src={option.image} alt={`${option.label}示例题图`}/></picture>
           <span className="workflow-choice-tag">{option.label}</span>
         </button>)}
       </div>}
-      <div className="workflow-drag-image" aria-hidden style={{width:flyWidth,height:flyHeight,opacity:reduced?0:flyOpacity,borderWidth:scale*imageMorph,borderRadius:mix(4,8*scale,imageMorph),transform:`translate(${flyX}px,${flyY}px) rotate(${flyRotation}deg)`,boxShadow:`0 ${mix(7,0,imageMorph)}px ${mix(12,0,imageMorph)}px rgb(41 37 36 / ${.13*(1-imageMorph)})`}}><img className="workflow-drag-full" src={problemUrl} alt="" style={{opacity:1-previewCrop}}/><img className="workflow-drag-crop" src={problemUrl} alt="" style={{opacity:previewCrop}}/></div>
+       <div className="workflow-drag-image" aria-hidden style={{width:flyWidth,height:flyHeight,opacity:reduced?0:flyOpacity,borderWidth:scale*imageMorph,borderRadius:mix(4,8*scale,imageMorph),transform:`translate(${flyX}px,${flyY}px) rotate(${flyRotation}deg)`,boxShadow:`0 ${mix(7,0,imageMorph)}px ${mix(12,0,imageMorph)}px rgb(41 37 36 / ${.13*(1-imageMorph)})`}}><picture><source srcSet={webp(problemUrl)} type="image/webp"/><img className="workflow-drag-full" src={problemUrl} alt="" style={{opacity:1-previewCrop}}/><img className="workflow-drag-crop" src={problemUrl} alt="" style={{opacity:previewCrop}}/></picture></div>
       <svg className="workflow-cursor" data-kind={grabbingPoint||draggingChoice?'grabbing':cursorHand?'pointer':'arrow'} viewBox="0 0 32 38" style={{opacity:cursorOpacity,transformOrigin:'0 0',transform:`translate(${cursorX}px,${cursorY}px) scale(${cursorScale}) translate(${-cursorHotspotX}px,${-cursorHotspotY}px)`,transition:selectingChoice?'transform .24s cubic-bezier(.22,1,.36,1)':'none'}} aria-hidden>
         {grabbingPoint||draggingChoice?<HandGrab width="28.8" height="28.8" stroke="#292524" strokeWidth="1.4" fill="white"/>:cursorHand?<g transform="scale(1.2)" stroke="#292524" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M6 14V4a2 2 0 0 1 4 0v5a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15Z" fill="white"/><path d="M10 9v5m4-4v4m4-3v3" fill="none"/></g>:<><path d="m3 2 23 19-12 1-6 10Z" fill="#292524" stroke="white" strokeWidth="2"/><path d="m14 22 6 12" stroke="#292524" strokeWidth="4"/></>}
       </svg>
