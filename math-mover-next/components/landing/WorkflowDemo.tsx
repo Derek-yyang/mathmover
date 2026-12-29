@@ -16,6 +16,7 @@ import { signalBoardResizePreview } from '@/lib/board-resize-preview';
 import { toAssistantMessage } from '@/lib/assistant-chat-adapter';
 import type { AgentChatMessage, GeoGebraApi } from '@/components/dashboard/types';
 import { useGgbGraphics } from '@/hooks/useGgbGraphics';
+import { ensureGGBLoaded } from '@/lib/ggb-runtime';
 import type { AgentExecution } from '@/lib/agent-progress';
 import { phaseMarks, phaseNames, scrollFromTimeline, timelineFromScroll, timing } from './workflow-demo-timeline';
 import WorkflowConstruction, { type PointProjection } from './WorkflowConstruction';
@@ -130,11 +131,14 @@ export default function WorkflowDemo({embedded=false}:{embedded?:boolean}){
   const [pointProjection,setPointProjection]=useState<PointProjection|null>(null);
   const [choiceOrigin,setChoiceOrigin]=useState<{x:number;y:number;width:number;height:number}|null>(null);
   const displayedProgress=useRef(0);
+  const geoGebraWarmup=useRef(false);
   const story=useRef<HTMLElement>(null),viewport=useRef<HTMLDivElement>(null),composer=useRef<HTMLDivElement>(null),messagesViewport=useRef<HTMLDivElement>(null);
   const choiceRefs=useRef<Record<DemoCaseId,HTMLButtonElement|null>>({conic:null,function:null,solid:null});
-  // Warm the real board while the prompt is still being typed. Mounting only at
-  // zoomEnd exposes the dynamic loading placeholder during the camera reveal.
-  const setP=useCallback((p:number)=>{displayedProgress.current=p;setProgress(p);if(p>=timing.typingStart)setEngineMounted(true);},[]);
+  // Warm only the shared GeoGebra loader while the prompt is being typed. The
+  // heavyweight Applet mounts near the camera reveal so typing and drag phases
+  // do not compete with its initialization, while the placeholder stays in the
+  // same visual position and the automatic timeline remains unchanged.
+  const setP=useCallback((p:number)=>{displayedProgress.current=p;setProgress(p);},[]);
   const jump=useCallback((p:number)=>{
     if(reduced){setP(p);return;}
     const node=story.current;if(!node)return;
@@ -201,6 +205,15 @@ export default function WorkflowDemo({embedded=false}:{embedded?:boolean}){
   },[selecting,selectedId,view.width]);
 
   const p=progress;
+  useEffect(()=>{
+    if (geoGebraWarmup.current || p < timing.typingStart) return;
+    geoGebraWarmup.current = true;
+    void ensureGGBLoaded().catch(()=>{ geoGebraWarmup.current = false; });
+  },[p]);
+  useEffect(()=>{
+    const mountAt = reduced ? timing.typingStart : timing.zoomStart - .02;
+    if (p >= mountAt) setEngineMounted(true);
+  },[p,reduced]);
   const sent=p>=timing.send;
   const streaming=p>=timing.streaming&&p<timing.responseComplete;
   const running=sent&&p<timing.responseComplete;
